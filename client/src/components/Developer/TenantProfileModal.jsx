@@ -1073,7 +1073,13 @@ export default function TenantProfileModal({
                       { key: 'futureOrders', title: 'Future / Scheduled Orders', desc: 'Advance milk booking, bulk event catering, home deliveries', icon: Calendar },
                       { key: 'dairyProcessing', title: 'Processing & Cheese Batches', desc: 'Paneer, Butter, Ghee, Curd production recipes and batches', icon: Sparkles },
                       { key: 'farmerLedger', title: 'Farmer Accounts & Financial Ledger', desc: 'Real-time double-entry ledger, disbursements and cash flow', icon: FileText },
-                      { key: 'nepaliBS', title: 'Nepali Bikram Sambat (BS) Calendar', desc: 'Official BS date converter, nepali months and fiscal years', icon: Clock }
+                      { key: 'nepaliBS', title: 'Nepali Bikram Sambat (BS) Calendar', desc: 'Official BS date converter, nepali months and fiscal years', icon: Clock },
+                      {
+                        key: 'multiBranch',
+                        title: lang === 'en' ? 'Multiple Branches & Centers' : 'बहु-शाखा तथा संकलन केन्द्रहरू',
+                        desc: lang === 'en' ? 'Allow dairy to create and operate multiple collection branch centers. When disabled, dairy is limited to 1 branch.' : 'सहकारीलाई एकभन्दा बढी शाखा वा संकलन केन्द्रहरू खोल्न तथा सञ्चालन गर्न अनुमति दिनुहोस् (निष्क्रिय हुँदा एउटा मात्र शाखा चल्छ)।',
+                        icon: Building
+                      }
                     ].map(mod => {
                       const enabled = Boolean(profile?.tenant?.modules?.[mod.key]);
                       const Icon = mod.icon;

@@ -460,14 +460,14 @@ export default function AuditLogViewer({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {paginatedLogs.map((log) => {
+              {paginatedLogs.map((log, idx) => {
                 const dateObj = new Date(log.dateTimeUtms);
                 const timeStr = dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
                 const dateStr = dateObj.toLocaleDateString();
 
                 return (
                   <tr
-                    key={log.id}
+                    key={`${log.id}-${idx}`}
                     onClick={() => setSelectedLog(log)}
                     className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition cursor-pointer"
                   >

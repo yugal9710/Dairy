@@ -55,7 +55,8 @@
         "futureOrders": true,
         "dairyProcessing": true,
         "nepaliBS": true,
-        "smsAlerts": true
+        "smsAlerts": true,
+        "multiBranch": true
       },
       "subscription": {
         "status": "Active",
@@ -187,6 +188,44 @@
         "expiryDate": "2027-11-14T08:28:21.610Z",
         "totalAmountDue": 75000,
         "amountPaid": 35000
+      }
+    },
+    {
+      "id": 7,
+      "name": "kisan",
+      "host": "kisan.dairynepal.com",
+      "organizationName": "किसान दुध संकलन",
+      "address": "गौशाला -११",
+      "phone": "98554156151",
+      "email": "kisan@dairynepal.com",
+      "managerName": "Roshan Singh",
+      "timezone": "Asia/Kathmandu",
+      "status": "Active",
+      "planId": "plan-professional",
+      "expirationDateTimeUtms": 1859760000000,
+      "subscriptionAmount": 75000,
+      "isDeleted": false,
+      "createdAt": "2026-12-13T07:37:44.027Z",
+      "modules": {
+        "milkCollection": true,
+        "fatSnfPricing": true,
+        "farmerLedger": true,
+        "basicReports": true,
+        "pos": true,
+        "futureOrders": true,
+        "dairyProcessing": true,
+        "nepaliBS": true,
+        "smsAlerts": true
+      },
+      "subscription": {
+        "planId": "plan-professional",
+        "planName": "Cooperative Professional",
+        "status": "Active",
+        "billingCycle": "Yearly",
+        "startDate": "2026-12-13T07:37:44.027Z",
+        "expiryDate": "2027-12-13T00:00:00.000Z",
+        "totalAmountDue": 75000,
+        "amountPaid": 0
       }
     }
   ],
@@ -349,10 +388,45 @@
       "isActive": true,
       "isDeleted": false,
       "creationDateTimeUtms": 1795347132459
+    },
+    {
+      "id": 1795347132459,
+      "tenantId": 7,
+      "username": "roshan",
+      "email": "",
+      "name": "Roshan Singh",
+      "passwordHash": "8435df518ef01ce0f4e33d98c4d1a41cc1bed02c867c503310bc31e38b10e908055df80b4e5cdc0f53226d9ed826938910b18ab37ed5b80a942bb63f7e48b08d",
+      "roles": [
+        "SuperAdmin",
+        "Admin"
+      ],
+      "isActive": true,
+      "isDeleted": false,
+      "creationDateTimeUtms": 1797147464027
     }
   ],
-  "billings": [],
+  "billings": [
+    {
+      "id": 1797155331102,
+      "tenantId": 7,
+      "amount": 35000,
+      "remarks": "Subscription renewal (12 months)",
+      "dateTimeUtms": 1797155331102,
+      "paymentMethod": 2,
+      "isDeleted": false
+    }
+  ],
   "auditLogs": [
+    {
+      "id": "paudit-1797147464033-41",
+      "timestamp": "2026-12-13T07:37:44.033Z",
+      "action": "COOPERATIVE_PROVISIONED",
+      "status": "SUCCESS",
+      "userEmail": "admin@dairy.local",
+      "userRole": "SuperAdmin",
+      "tenantId": 7,
+      "details": "Provisioned cooperative \"किसान दुध संकलन\" (kisan.dairynepal.com) on Cooperative Professional"
+    },
     {
       "id": "paudit-1795431701988-241",
       "timestamp": "2026-11-23T11:01:41.988Z",
@@ -553,6 +627,15 @@
       "id": "dom-6",
       "tenantId": 6,
       "domain": "test-coop-1567.dairynepal.com",
+      "type": "subdomain",
+      "isPrimary": true,
+      "verified": true,
+      "sslStatus": "active"
+    },
+    {
+      "id": "dom-7",
+      "tenantId": 7,
+      "domain": "kisan.dairynepal.com",
       "type": "subdomain",
       "isPrimary": true,
       "verified": true,

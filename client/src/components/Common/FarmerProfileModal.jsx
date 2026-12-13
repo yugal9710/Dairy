@@ -75,15 +75,19 @@ export function FarmerProfileView({
   }, [defaultTab, farmer?.id]);
 
   useEffect(() => {
-    if (!farmer?.id) return;
+    if (!farmer?.id) {
+      setHistoryData(null);
+      return;
+    }
     let cancelled = false;
+    setHistoryData(null);
     const loadHistory = async () => {
       setLoading(true);
       try {
         const res = await fetch(`/api/Customer/${farmer.id}/history`);
         if (res.ok && !cancelled) {
           const data = await res.json();
-          setHistoryData(data);
+          if (!cancelled) setHistoryData(data);
         }
       } catch (err) {
         console.error('Failed to load farmer activity history:', err);
@@ -100,26 +104,35 @@ export function FarmerProfileView({
   const profile = historyData?.profile || farmer || {};
 
   const collections = useMemo(() => {
-    if (historyData?.milkCollections) return historyData.milkCollections;
-    return initialCollections
-      .filter(c => !c.isDeleted && Number(c.farmerId) === Number(farmer?.id))
+    if (Array.isArray(historyData?.milkCollections)) return historyData.milkCollections;
+    const base = Array.isArray(initialCollections) ? initialCollections : [];
+    return base
+      .filter(c => c && !c.isDeleted && Number(c.farmerId) === Number(farmer?.id))
       .sort((a, b) => (Number(b.dateTimeUtms) || 0) - (Number(a.dateTimeUtms) || 0));
   }, [historyData?.milkCollections, initialCollections, farmer?.id]);
 
   const payments = useMemo(() => {
-    if (historyData?.payments) return historyData.payments;
-    return initialPayments
-      .filter(p => !p.isDeleted && Number(p.farmerId) === Number(farmer?.id))
+    if (Array.isArray(historyData?.payments)) return historyData.payments;
+    const base = Array.isArray(initialPayments) ? initialPayments : [];
+    return base
+      .filter(p => p && !p.isDeleted && Number(p.farmerId) === Number(farmer?.id))
       .sort((a, b) => (Number(b.dateTimeUtms) || 0) - (Number(a.dateTimeUtms) || 0));
   }, [historyData?.payments, initialPayments, farmer?.id]);
 
-  const orders = historyData?.orders || [];
-  const futureOrders = historyData?.futureOrders || [];
-  const customerPayments = historyData?.customerPayments || [];
+  const orders = Array.isArray(historyData?.orders) ? historyData.orders : [];
+  const futureOrders = Array.isArray(historyData?.futureOrders) ? historyData.futureOrders : [];
+  const customerPayments = Array.isArray(historyData?.customerPayments) ? historyData.customerPayments : [];
   const auditLogs = useMemo(() => {
-    if (historyData?.auditLogs) return historyData.auditLogs;
-    return initialAuditLogs || [];
-  }, [historyData?.auditLogs, initialAuditLogs]);
+    if (Array.isArray(historyData?.auditLogs)) return historyData.auditLogs;
+    const cid = Number(farmer?.id);
+    if (!cid || !Array.isArray(initialAuditLogs)) return [];
+    return initialAuditLogs.filter(l => {
+      if (!l || l.isDeleted) return false;
+      const lf = l.farmerId !== undefined && l.farmerId !== null ? Number(l.farmerId) : null;
+      const lc = l.customerId !== undefined && l.customerId !== null ? Number(l.customerId) : null;
+      return lf === cid || lc === cid;
+    });
+  }, [historyData?.auditLogs, initialAuditLogs, farmer?.id]);
 
   const ledger = useMemo(() => {
     if (historyData?.ledger) return historyData.ledger;
@@ -178,12 +191,13 @@ export function FarmerProfileView({
       };
     });
 
-    const paymentEvents = payments.map(p => {
+    const paymentEvents = payments.map((p, idx) => {
       if (p.referenceNumber) coveredAuditRefs.add(String(p.referenceNumber).trim().toUpperCase());
       coveredAuditRefs.add(`#${p.id}`);
-      const isAdv = (p.remarks || '').toLowerCase().includes('advance') || (p.remarks || '').includes('पेश्की');
+      const remarksStr = String(p.remarks || '');
+      const isAdv = remarksStr.toLowerCase().includes('advance') || remarksStr.includes('पेश्की');
       return {
-        id: `tl-pay-${p.id}`,
+        id: `tl-pay-${p.id}-${idx}`,
         kind: 'payment',
         dateTimeUtms: Number(p.dateTimeUtms) || 0,
         title: isAdv
@@ -193,7 +207,7 @@ export function FarmerProfileView({
         badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300',
         primaryMetric: formatNepaliCurrency(p.amount),
         secondaryMetric: getPaymentMethodLabel(p.paymentMethod, lang),
-        description: p.remarks || (lang === 'en' ? 'Milk settlement disbursement' : 'दूध हिसाब भुक्तानी'),
+        description: remarksStr || (lang === 'en' ? 'Milk settlement disbursement' : 'दूध हिसाब भुक्तानी'),
         username: p.recordedByUsername || null,
         userName: p.recordedByName || null,
         referenceId: p.referenceNumber || `PAY-${p.id}`,
@@ -201,11 +215,11 @@ export function FarmerProfileView({
       };
     });
 
-    const orderEvents = orders.map(o => {
+    const orderEvents = orders.map((o, idx) => {
       coveredAuditRefs.add(`#${o.id}`);
       coveredAuditRefs.add(`SALE-${o.id}`);
       return {
-        id: `tl-ord-${o.id}`,
+        id: `tl-ord-${o.id}-${idx}`,
         kind: 'other',
         dateTimeUtms: Number(o.orderDateTimeUtms || o.dateTimeUtms) || 0,
         title: lang === 'en' ? 'POS Product Sale / Purchase' : 'बिक्री बिल कारोवार',
@@ -220,11 +234,11 @@ export function FarmerProfileView({
       };
     });
 
-    const futureOrderEvents = futureOrders.map(fo => {
+    const futureOrderEvents = futureOrders.map((fo, idx) => {
       coveredAuditRefs.add(`FO-${fo.id}`);
       coveredAuditRefs.add(`#${fo.id}`);
       return {
-        id: `tl-fo-${fo.id}`,
+        id: `tl-fo-${fo.id}-${idx}`,
         kind: 'other',
         dateTimeUtms: Number(fo.creationDateTimeUtms || fo.orderDateTimeUtms) || 0,
         title: lang === 'en' ? 'Advance / Future Order' : 'भविष्य अर्डर',
@@ -232,17 +246,17 @@ export function FarmerProfileView({
         badgeClass: 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300',
         primaryMetric: formatNepaliCurrency(fo.totalAmount || 0),
         secondaryMetric: `Adv ${formatNepaliCurrency(fo.paidAmount || 0)}`,
-        description: fo.notes || fo.deliveryAddress || `Order #${fo.id}`,
+        description: String(fo.notes || fo.deliveryAddress || `Order #${fo.id}`),
         username: null,
         referenceId: `FO-${fo.id}`,
         raw: fo
       };
     });
 
-    const custPayEvents = customerPayments.map(cp => {
+    const custPayEvents = customerPayments.map((cp, idx) => {
       if (cp.referenceNumber) coveredAuditRefs.add(String(cp.referenceNumber).trim().toUpperCase());
       return {
-        id: `tl-cpay-${cp.id}`,
+        id: `tl-cpay-${cp.id}-${idx}`,
         kind: 'other',
         dateTimeUtms: Number(cp.dateTimeUtms) || 0,
         title: lang === 'en' ? 'Customer Credit Receipt' : 'ग्राहक भुक्तानी प्राप्ति',
@@ -250,7 +264,7 @@ export function FarmerProfileView({
         badgeClass: 'bg-teal-100 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300',
         primaryMetric: formatNepaliCurrency(cp.amount || 0),
         secondaryMetric: getPaymentMethodLabel(cp.paymentMethod, lang),
-        description: cp.remarks || 'Credit settlement payment received',
+        description: String(cp.remarks || 'Credit settlement payment received'),
         username: null,
         referenceId: cp.referenceNumber || `RCPT-${cp.id}`,
         raw: cp
@@ -272,16 +286,16 @@ export function FarmerProfileView({
         }
         return true;
       })
-      .map(l => ({
-        id: `tl-aud-${l.id}`,
+      .map((l, idx) => ({
+        id: `tl-aud-${l.id}-${idx}`,
         kind: 'other',
         dateTimeUtms: Number(l.dateTimeUtms) || 0,
         title: lang === 'en' ? (l.actionLabelEn || l.action) : (l.actionLabelNe || l.action),
         badge: l.category || (lang === 'en' ? 'Action' : 'कार्य'),
         badgeClass: 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200',
-        primaryMetric: l.action,
+        primaryMetric: String(l.action || ''),
         secondaryMetric: l.username ? `@${l.username}` : '',
-        description: l.details || '',
+        description: String(l.details || ''),
         username: l.username || null,
         userName: l.userName || null,
         referenceId: l.referenceId || null,
@@ -306,11 +320,11 @@ export function FarmerProfileView({
       if (timelineFilter === 'other' && item.kind !== 'other') return false;
       if (!q) return true;
       return (
-        (item.title || '').toLowerCase().includes(q) ||
-        (item.description || '').toLowerCase().includes(q) ||
-        (item.username || '').toLowerCase().includes(q) ||
-        (item.referenceId || '').toLowerCase().includes(q) ||
-        (item.primaryMetric || '').toLowerCase().includes(q)
+        String(item.title || '').toLowerCase().includes(q) ||
+        String(item.description || '').toLowerCase().includes(q) ||
+        String(item.username || '').toLowerCase().includes(q) ||
+        String(item.referenceId || '').toLowerCase().includes(q) ||
+        String(item.primaryMetric || '').toLowerCase().includes(q)
       );
     });
   }, [unifiedTimeline, timelineFilter, searchQuery]);
@@ -438,7 +452,7 @@ export function FarmerProfileView({
       <div className="bg-gradient-to-r from-white to-slate-50 dark:from-slate-900 dark:to-slate-800/80 p-4 sm:p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5">
           <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white flex items-center justify-center font-black text-2xl shrink-0 shadow-sm">
-            {(profile.nameInNepali || profile.nameInEnglish || 'F')[0]}
+            {String(profile.nameInNepali || profile.nameInEnglish || 'F').trim().charAt(0) || 'F'}
           </div>
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 flex-wrap">
@@ -1063,11 +1077,11 @@ export function FarmerProfileView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {auditLogs.map(log => {
+                      {auditLogs.map((log, idx) => {
                         const dt = formatDateTime(log.dateTimeUtms);
                         const uname = log.username || (log.userEmail ? log.userEmail.split('@')[0] : 'admin');
                         return (
-                          <tr key={log.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition">
+                          <tr key={`${log.id}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition">
                             <td className="py-2.5 px-3 font-mono whitespace-nowrap">
                               <div className="font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1">
                                 <Clock className="w-3 h-3 text-slate-400" />

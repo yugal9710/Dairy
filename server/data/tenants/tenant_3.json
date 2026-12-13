@@ -1,6 +1,25 @@
 {
   "tenantId": 3,
-  "auditLogs": [],
+  "auditLogs": [
+    {
+      "id": 1795859801862,
+      "tenantId": 3,
+      "userId": 1,
+      "username": "admin",
+      "userName": "Platform Owner / Admin",
+      "userEmail": "admin@dairy.local",
+      "action": "BRANCH_CREATED",
+      "actionLabelNe": "नयाँ शाखा सिर्जना: Sub Center 2",
+      "actionLabelEn": "Created Branch: Sub Center 2 (BR-02)",
+      "category": "Branch Management",
+      "details": "Added new collection branch Sub Center 2 with code BR-02",
+      "referenceId": "BR-2",
+      "dateTimeUtms": 1795859801093,
+      "dateTimeIso": "2026-11-28T09:56:41.093Z",
+      "dateStr": "2026-11-28",
+      "isDeleted": false
+    }
+  ],
   "units": [
     {
       "id": 1,
@@ -66,5 +85,31 @@
   "stockMovements": [],
   "expenses": [],
   "customerPayments": [],
-  "cashBankLedgers": []
+  "cashBankLedgers": [],
+  "branches": [
+    {
+      "id": 1,
+      "code": "BR-01",
+      "name": "Main Collection Center",
+      "nameInNepali": "मुख्य संकलन केन्द्र",
+      "address": "पोखरा-१५, कास्की",
+      "phone": "",
+      "inCharge": "Main In-Charge",
+      "isDefault": true,
+      "isActive": true,
+      "createdAtUtms": 1795859801092
+    },
+    {
+      "id": 2,
+      "code": "BR-02",
+      "name": "Sub Center 2",
+      "nameInNepali": "उप केन्द्र २",
+      "address": "",
+      "phone": "",
+      "inCharge": "",
+      "isDefault": true,
+      "isActive": true,
+      "createdAtUtms": 1795859801093
+    }
+  ]
 }

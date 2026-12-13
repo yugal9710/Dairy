@@ -9,10 +9,16 @@ function readInitialAuthFromStorage() {
   try {
     const rawUser = window.localStorage.getItem('dairy_user');
     const rawToken = window.localStorage.getItem('dairy_token') || '';
+    const rawTenant = window.localStorage.getItem('dairy_active_tenant');
     const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+    const parsedTenant = rawTenant ? JSON.parse(rawTenant) : null;
     if (parsedUser) authContext.user = parsedUser;
     if (rawToken) authContext.token = rawToken;
-    if (parsedUser?.tenantId) authContext.tenantId = Number(parsedUser.tenantId) || 1;
+    if (parsedTenant?.id) {
+      authContext.tenantId = Number(parsedTenant.id) || 1;
+    } else if (parsedUser?.tenantId) {
+      authContext.tenantId = Number(parsedUser.tenantId) || 1;
+    }
   } catch (_) {}
 }
 

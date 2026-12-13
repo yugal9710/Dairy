@@ -27,6 +27,66 @@ import FarmerProfileModal from './components/Common/FarmerProfileModal';
 import ErrorBoundary from './components/Common/ErrorBoundary';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 
+const ACTIVE_TENANT_STORAGE_KEY = 'dairy_active_tenant';
+const ACTIVE_TAB_STORAGE_KEY = 'dairy_active_tab';
+
+const DEFAULT_FALLBACK_TENANT = {
+  id: 2,
+  name: 'sfacl',
+  organizationName: 'साना किसान कृषि सहकारी सस्था लि.',
+  address: 'गौशाला-१२ महोत्तरी नेपाल',
+  timezone: 'Asia/Kathmandu',
+  host: 'sfacl.dairynepal.com',
+  expirationDateTimeUtms: Date.now() + 365 * 24 * 3600 * 1000
+};
+
+function loadInitialActiveTenant(user) {
+  try {
+    const rawSaved = localStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
+    const savedTenant = rawSaved ? JSON.parse(rawSaved) : null;
+
+    if (user && !isOwnerUser(user, { id: user.tenantId })) {
+      const userTid = Number(user.tenantId);
+      if (savedTenant && Number(savedTenant.id) === userTid) {
+        return savedTenant;
+      }
+      return {
+        id: userTid || 1,
+        name: user.tenantName || '',
+        organizationName: user.organizationName || 'Dairy Cooperative',
+        address: '',
+        timezone: 'Asia/Kathmandu',
+        host: user.tenantName ? `${user.tenantName}.dairynepal.com` : '',
+        expirationDateTimeUtms: Date.now() + 365 * 24 * 3600 * 1000
+      };
+    }
+
+    if (savedTenant && savedTenant.id) {
+      return savedTenant;
+    }
+
+    if (user?.tenantId) {
+      return {
+        id: Number(user.tenantId),
+        name: user.tenantName || '',
+        organizationName: user.organizationName || 'Dairy Cooperative',
+        address: '',
+        timezone: 'Asia/Kathmandu',
+        host: user.tenantName ? `${user.tenantName}.dairynepal.com` : '',
+        expirationDateTimeUtms: Date.now() + 365 * 24 * 3600 * 1000
+      };
+    }
+  } catch (_) {}
+  return DEFAULT_FALLBACK_TENANT;
+}
+
+function saveActiveTenantToStorage(tenantObj) {
+  if (!tenantObj || !tenantObj.id) return;
+  try {
+    localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, JSON.stringify(tenantObj));
+  } catch (_) {}
+}
+
 function DairyMainApp() {
   const { lang, t } = useLanguage();
   const [currentUser, setCurrentUser] = useState(() => {
@@ -38,22 +98,33 @@ function DairyMainApp() {
     }
   });
 
-  const [activeTenant, setActiveTenant] = useState({
-    id: 1,
-    name: 'sfacl',
-    organizationName: 'साना किसान कृषि सहकारी सस्था लि.',
-    address: 'गौशाला-१२, काठमाडौं',
-    timezone: 'Asia/Kathmandu',
-    host: 'sfacl.dairynepal.com',
-    expirationDateTimeUtms: Date.now() + 365 * 24 * 3600 * 1000
-  });
-
-  // Make Developer Console the PRIMARY landing page for the owner
-  const [activeTab, setActiveTab] = useState(() => {
+  const [activeTenant, setActiveTenant] = useState(() => {
     try {
       const saved = localStorage.getItem('dairy_user');
       const u = saved ? JSON.parse(saved) : null;
-      const isOwner = u ? isOwnerUser(u, { id: 1 }) : true;
+      return loadInitialActiveTenant(u);
+    } catch {
+      return DEFAULT_FALLBACK_TENANT;
+    }
+  });
+
+  const applyActiveTenant = useCallback((nextTenant) => {
+    if (!nextTenant || !nextTenant.id) return;
+    setActiveTenant(nextTenant);
+    saveActiveTenantToStorage(nextTenant);
+  }, []);
+
+  // Make Developer Console the PRIMARY landing page for the owner, while preserving tab across refreshes
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const savedUser = localStorage.getItem('dairy_user');
+      const u = savedUser ? JSON.parse(savedUser) : null;
+      const initialTenant = loadInitialActiveTenant(u);
+      const savedTab = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+      if (savedTab && u && isTabAllowed(savedTab, u.roles || ['User'], initialTenant, u)) {
+        return savedTab;
+      }
+      const isOwner = u ? isOwnerUser(u, initialTenant) : true;
       return isOwner ? 'platform' : 'dashboard';
     } catch {
       return 'platform';
@@ -193,7 +264,30 @@ function DairyMainApp() {
 
       if (tenantsRes.ok) {
         const d = await tenantsRes.json();
-        setAvailableTenants(d.items || []);
+        const list = d.items || [];
+        setAvailableTenants(list);
+        if (list.length > 0) {
+          const isPlatformOwner = currentUser && isOwnerUser(currentUser, { id: currentUser.tenantId });
+          const desiredTid = !isPlatformOwner && currentUser?.tenantId
+            ? Number(currentUser.tenantId)
+            : Number(activeTenant?.id);
+          const matched = list.find(t => Number(t.id) === desiredTid) ||
+            (currentUser?.tenantId ? list.find(t => Number(t.id) === Number(currentUser.tenantId)) : null) ||
+            list[0];
+          if (matched) {
+            const changed =
+              Number(matched.id) !== Number(activeTenant?.id) ||
+              matched.organizationName !== activeTenant?.organizationName ||
+              matched.name !== activeTenant?.name ||
+              matched.address !== activeTenant?.address ||
+              matched.status !== activeTenant?.status ||
+              !activeTenant?.modules ||
+              JSON.stringify(matched.modules) !== JSON.stringify(activeTenant?.modules);
+            if (changed) {
+              applyActiveTenant({ ...activeTenant, ...matched });
+            }
+          }
+        }
       }
       if (analyticsRes.ok) setAnalytics(await analyticsRes.json());
       if (cashBankRes.ok) setCashBank(await cashBankRes.json());
@@ -278,6 +372,8 @@ function DairyMainApp() {
     const roles = currentUser?.roles || ['User'];
     if (!isTabAllowed(activeTab, roles, activeTenant, currentUser)) {
       setActiveTab(isOwnerUser(currentUser, activeTenant) ? 'platform' : 'dashboard');
+    } else if (currentUser) {
+      try { localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab); } catch (_) {}
     }
   }, [activeTab, currentUser, activeTenant]);
 
@@ -311,30 +407,30 @@ function DairyMainApp() {
       const res = await fetch(`/api/Tenant/${activeTenant?.id || 1}`);
       if (res.ok) {
         const fresh = await res.json();
-        setActiveTenant(fresh);
+        applyActiveTenant(fresh);
       }
     } catch (_) {}
-  }, [fetchData, activeTenant?.id]);
+  }, [fetchData, activeTenant?.id, applyActiveTenant]);
 
   const handleSwitchTenant = async (tOrId) => {
     if (!tOrId) return;
     let switchedTenant = null;
     if (typeof tOrId === 'object') {
       switchedTenant = tOrId;
-      setActiveTenant(tOrId);
+      applyActiveTenant(tOrId);
     } else {
       const numId = Number(tOrId);
       const found = availableTenants.find(t => Number(t.id) === numId);
       if (found) {
         switchedTenant = found;
-        setActiveTenant(found);
+        applyActiveTenant(found);
       } else {
         try {
           const res = await fetch(`/api/Tenant/${numId}`);
           if (res.ok) {
             const fresh = await res.json();
             switchedTenant = fresh;
-            setActiveTenant(fresh);
+            applyActiveTenant(fresh);
           }
         } catch (err) {
           console.error('Error switching cooperative:', err);
@@ -370,9 +466,14 @@ function DairyMainApp() {
       setAuthToken('');
       try { localStorage.removeItem('dairy_token'); } catch (e) {}
     }
-    if (data.activeTenant) setActiveTenant(data.activeTenant);
+    if (data.activeTenant) {
+      applyActiveTenant(data.activeTenant);
+    } else if (nextTenant?.id) {
+      saveActiveTenantToStorage(nextTenant);
+    }
     try {
       localStorage.setItem('dairy_user', JSON.stringify(loggedUser));
+      localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
       // Reset collection date and time lock upon next login
       localStorage.removeItem('dairy_milk_collection_date_lock');
       localStorage.removeItem('dairy_reset_datetime_on_next_login');
@@ -406,6 +507,8 @@ function DairyMainApp() {
     try {
       localStorage.removeItem('dairy_user');
       localStorage.removeItem('dairy_token');
+      localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
+      localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
       // Reset collection date lock on logout so next login is fresh
       localStorage.removeItem('dairy_milk_collection_date_lock');
       localStorage.setItem('dairy_reset_datetime_on_next_login', 'true');

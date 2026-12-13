@@ -4,15 +4,93 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { hashPassword, verifyPassword, generateToken } from './auth.js';
 
+export function normalizeAndValidatePhone(rawPhone) {
+  if (rawPhone === undefined || rawPhone === null) return '';
+  const str = String(rawPhone).trim();
+  if (!str) return '';
+  const digits = str.replace(/\D/g, '');
+  if (digits.length > 10) {
+    throw new Error('Phone number cannot exceed 10 digits.');
+  }
+  return digits;
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.join(__dirname, 'data');
+const BUNDLED_DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : BUNDLED_DATA_DIR;
 const TENANTS_DIR = path.join(DATA_DIR, 'tenants');
 const PLATFORM_FILE = path.join(DATA_DIR, 'platform.json');
 
 // Ensure storage directories exist
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(TENANTS_DIR)) fs.mkdirSync(TENANTS_DIR, { recursive: true });
+
+// If an external persistent DATA_DIR is configured and empty on first boot, seed from bundled data once
+if (DATA_DIR !== BUNDLED_DATA_DIR && !fs.existsSync(PLATFORM_FILE) && fs.existsSync(path.join(BUNDLED_DATA_DIR, 'platform.json'))) {
+  try {
+    fs.copyFileSync(path.join(BUNDLED_DATA_DIR, 'platform.json'), PLATFORM_FILE);
+    const bundledTenantsDir = path.join(BUNDLED_DATA_DIR, 'tenants');
+    if (fs.existsSync(bundledTenantsDir)) {
+      for (const file of fs.readdirSync(bundledTenantsDir)) {
+        const dest = path.join(TENANTS_DIR, file);
+        if (!fs.existsSync(dest)) {
+          fs.copyFileSync(path.join(bundledTenantsDir, file), dest);
+        }
+      }
+    }
+    console.log(`[MultiTenantDB] Seeded persistent DATA_DIR at ${DATA_DIR} from bundled data.`);
+  } catch (seedErr) {
+    console.error('[MultiTenantDB] Failed to seed DATA_DIR:', seedErr);
+  }
+}
+
+function atomicWriteJson(filePath, data) {
+  const json = JSON.stringify(data, null, 2);
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
+  const tmpPath = `${filePath}.tmp`;
+  const bakPath = `${filePath}.bak`;
+
+  fs.writeFileSync(tmpPath, json, 'utf8');
+  if (fs.existsSync(filePath)) {
+    try {
+      fs.copyFileSync(filePath, bakPath);
+    } catch (_) {}
+  }
+  fs.renameSync(tmpPath, filePath);
+}
+
+function readJsonWithBackup(filePath) {
+  const bakPath = `${filePath}.bak`;
+  if (fs.existsSync(filePath)) {
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      if (raw && raw.trim()) {
+        return JSON.parse(raw);
+      }
+    } catch (e) {
+      console.error(`[MultiTenantDB] Failed to parse ${filePath}:`, e);
+      try {
+        fs.copyFileSync(filePath, `${filePath}.corrupt.${Date.now()}`);
+      } catch (_) {}
+    }
+  }
+  if (fs.existsSync(bakPath)) {
+    try {
+      const bakRaw = fs.readFileSync(bakPath, 'utf8');
+      if (bakRaw && bakRaw.trim()) {
+        const parsed = JSON.parse(bakRaw);
+        console.warn(`[MultiTenantDB] Recovered ${filePath} from backup (.bak).`);
+        return parsed;
+      }
+    } catch (bakErr) {
+      console.error(`[MultiTenantDB] Backup ${bakPath} also unreadable:`, bakErr);
+    }
+  }
+  return null;
+}
 
 // Initial 3 Tenants
 const DEFAULT_TENANTS = [
@@ -241,14 +319,7 @@ class MultiTenantDatabase {
   }
 
   loadPlatform() {
-    let initialPlatform = null;
-    if (fs.existsSync(PLATFORM_FILE)) {
-      try {
-        initialPlatform = JSON.parse(fs.readFileSync(PLATFORM_FILE, 'utf8'));
-      } catch (e) {
-        console.error('Failed to parse platform.json, reinitializing...', e);
-      }
-    }
+    let initialPlatform = readJsonWithBackup(PLATFORM_FILE);
     if (!initialPlatform) {
       initialPlatform = {
         tenants: DEFAULT_TENANTS,
@@ -353,7 +424,7 @@ class MultiTenantDatabase {
   }
 
   savePlatform(data = this.platform) {
-    fs.writeFileSync(PLATFORM_FILE, JSON.stringify(data, null, 2), 'utf8');
+    atomicWriteJson(PLATFORM_FILE, data);
   }
 
   getTenantFilePath(tenantId) {
@@ -367,14 +438,10 @@ class MultiTenantDatabase {
     }
 
     const filePath = this.getTenantFilePath(tid);
-    if (fs.existsSync(filePath)) {
-      try {
-        const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-        this.tenantCaches.set(tid, data);
-        return data;
-      } catch (err) {
-        console.error(`Failed to read tenant_${tid}.json, recreating...`, err);
-      }
+    const parsed = readJsonWithBackup(filePath);
+    if (parsed) {
+      this.tenantCaches.set(tid, parsed);
+      return parsed;
     }
 
     const initialTenantData = this.buildInitialTenantData(tid);
@@ -386,7 +453,7 @@ class MultiTenantDatabase {
   saveTenantData(tenantId, data) {
     const tid = Number(tenantId) || 1;
     const filePath = this.getTenantFilePath(tid);
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    atomicWriteJson(filePath, data);
     this.tenantCaches.set(tid, data);
   }
 
@@ -1217,8 +1284,10 @@ class MultiTenantDatabase {
       name: userName
     });
     const dateObj = new Date(now);
+    this._auditSeq = ((this._auditSeq || 0) + 1) % 10000;
+    const uniqueId = Number(`${now}${String(this._auditSeq).padStart(4, '0')}`);
     const logEntry = {
-      id: now + Math.floor(Math.random() * 1000),
+      id: uniqueId,
       tenantId: tid,
       userId: Number(entry.userId) || 1,
       username,
@@ -1606,13 +1675,15 @@ class MultiTenantDatabase {
       : (plan?.priceYearly || 35000);
     const now = Date.now();
 
+    const validatedPhone = normalizeAndValidatePhone(data.phone || '9841000000');
+
     const newTenant = {
       id: nextId,
       name: cleanSlug,
       host: `${cleanSlug}.dairynepal.com`,
       organizationName: data.organizationName || data.name || 'New Dairy Cooperative',
       address: data.address || 'Kathmandu, Nepal',
-      phone: data.phone || '9841000000',
+      phone: validatedPhone || '9841000000',
       email: data.email || data.adminEmail || `${cleanSlug}@dairynepal.com`,
       managerName: data.managerName || data.adminName || 'Cooperative Manager',
       timezone: data.timeZone || 'Asia/Kathmandu',
@@ -1629,7 +1700,8 @@ class MultiTenantDatabase {
         nepaliBS: true,
         pos: data.enablePOS !== undefined ? Boolean(data.enablePOS) : true,
         dairyProcessing: data.enableProcessing !== undefined ? Boolean(data.enableProcessing) : true,
-        farmerLedger: data.enableFarmerLedger !== undefined ? Boolean(data.enableFarmerLedger) : true
+        farmerLedger: data.enableFarmerLedger !== undefined ? Boolean(data.enableFarmerLedger) : true,
+        multiBranch: data.enableMultiBranch !== undefined ? Boolean(data.enableMultiBranch) : Boolean(plan?.modules?.multiBranch)
       },
       subscription: {
         planId: data.planId || 'plan-professional',
@@ -1747,6 +1819,7 @@ class MultiTenantDatabase {
     };
 
     this.saveTenantData(newTenant.id, defaultData);
+    this.savePlatform();
     this.logPlatformAction({
       action: 'COOPERATIVE_PROVISIONED',
       tenantId: newTenant.id,
@@ -1778,7 +1851,7 @@ class MultiTenantDatabase {
       if (primaryDom) primaryDom.domain = `${cleanSlug}.dairynepal.com`;
     }
     if (updates.address !== undefined) tenant.address = updates.address;
-    if (updates.phone !== undefined) tenant.phone = updates.phone;
+    if (updates.phone !== undefined) tenant.phone = normalizeAndValidatePhone(updates.phone);
     if (updates.email !== undefined) tenant.email = updates.email;
     if (updates.managerName !== undefined) tenant.managerName = updates.managerName;
     if (updates.timezone !== undefined || updates.timeZone !== undefined) {
@@ -1813,6 +1886,9 @@ class MultiTenantDatabase {
     }
     if (updates.enableFarmerLedger !== undefined) {
       tenant.modules = { ...(tenant.modules || {}), farmerLedger: Boolean(updates.enableFarmerLedger) };
+    }
+    if (updates.enableMultiBranch !== undefined) {
+      tenant.modules = { ...(tenant.modules || {}), multiBranch: Boolean(updates.enableMultiBranch) };
     }
 
     // Update or create admin user if credentials provided (email is optional)
@@ -1911,6 +1987,7 @@ class MultiTenantDatabase {
       try { fs.unlinkSync(tenantFile); } catch (e) {}
     }
 
+    this.savePlatform();
     this.logPlatformAction({
       action: 'TENANT_DELETED',
       tenantId: numId,

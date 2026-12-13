@@ -20,9 +20,15 @@ import {
   Lock,
   Unlock,
   MessageCircle,
-  Zap
+  Zap,
+  Building,
+  MapPin,
+  ChevronRight,
+  Star,
+  Phone
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import DateTimeReviewPicker from '../Common/DateTimeReviewPicker';
 import {
   openWhatsAppBill,
   maybeAutoSendWhatsApp,
@@ -84,6 +90,64 @@ export default function MilkCollectionManager({
   // Modal State for "Record Milk Intake" (Image 2)
   const [modalOpen, setModalOpen] = useState(false);
   const [modalEditingId, setModalEditingId] = useState(null);
+
+  // ----------------------------------------------------
+  // Branch Management State & Branch Selection Prompt
+  // ----------------------------------------------------
+  const isMultiBranchEnabled = Boolean(tenant?.modules?.multiBranch);
+  const [branches, setBranches] = useState([]);
+  const [loadingBranches, setLoadingBranches] = useState(false);
+  const [selectedBranch, setSelectedBranch] = useState(null);
+  const [branchPromptOpen, setBranchPromptOpen] = useState(false);
+  const [branchFilter, setBranchFilter] = useState('all'); // 'all' or 'current'
+
+  const fetchBranches = async () => {
+    try {
+      setLoadingBranches(true);
+      const res = await fetch('/api/Branch');
+      if (res.ok) {
+        const data = await res.json();
+        const activeBranches = (data.items || []).filter(b => b.isActive !== false);
+        setBranches(activeBranches);
+
+        const savedBranchId = sessionStorage.getItem(`dairy_active_branch_${tenant?.id}`);
+        let matched = activeBranches.find(b => String(b.id) === String(savedBranchId));
+
+        if (!matched && !isMultiBranchEnabled) {
+          matched = activeBranches.find(b => b.isDefault) || activeBranches[0] || null;
+        }
+
+        if (matched) {
+          setSelectedBranch(matched);
+          setBranchPromptOpen(false);
+        } else if (isMultiBranchEnabled && activeBranches.length > 0) {
+          setBranchPromptOpen(true);
+        } else if (activeBranches.length > 0) {
+          setSelectedBranch(activeBranches.find(b => b.isDefault) || activeBranches[0]);
+        }
+      }
+    } catch (e) {
+      console.error('Error fetching branches in MilkCollectionManager:', e);
+    } finally {
+      setLoadingBranches(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchBranches();
+  }, [tenant?.id, isMultiBranchEnabled]);
+
+  const handleSelectBranch = (branch) => {
+    setSelectedBranch(branch);
+    if (tenant?.id && branch?.id) {
+      sessionStorage.setItem(`dairy_active_branch_${tenant.id}`, String(branch.id));
+    }
+    setBranchPromptOpen(false);
+  };
+
+  const handleOpenSwitchBranch = () => {
+    setBranchPromptOpen(true);
+  };
 
   // ----------------------------------------------------
   // Inline Form State (Image 1 Top Section)
@@ -466,6 +530,7 @@ export default function MilkCollectionManager({
     setInlineLoading(true);
     try {
       const dateUtms = dateTimeLocal ? new Date(dateTimeLocal).getTime() : Date.now();
+      const currentBranch = selectedBranch || branches.find(b => b.isDefault) || branches[0] || null;
       const payload = {
         customerId: Number(selectedFarmer.id),
         Quantity: Math.max(0.01, Number(quantity)),
@@ -475,7 +540,9 @@ export default function MilkCollectionManager({
         SnfRate: snfRate,
         Rate: inlineCurrentRate,
         Shift: Number(shift),
-        DateTimeUtms: dateUtms
+        DateTimeUtms: dateUtms,
+        branchId: currentBranch?.id || null,
+        branchName: currentBranch?.name || null
       };
 
       const url = inlineEditingId ? `/api/MilkCollection/${inlineEditingId}` : '/api/MilkCollection';
@@ -648,6 +715,7 @@ export default function MilkCollectionManager({
         dateUtms = d.getTime();
       }
 
+      const currentBranch = selectedBranch || branches.find(b => b.isDefault) || branches[0] || null;
       const payload = {
         customerId: Number(modalSelectedFarmerId),
         Quantity: Math.max(0.01, Number(modalQuantity)),
@@ -657,7 +725,9 @@ export default function MilkCollectionManager({
         SnfRate: snfRate,
         Rate: modalCalculatedRate,
         Shift: Number(modalShift),
-        DateTimeUtms: dateUtms
+        DateTimeUtms: dateUtms,
+        branchId: currentBranch?.id || null,
+        branchName: currentBranch?.name || null
       };
 
       const url = modalEditingId ? `/api/MilkCollection/${modalEditingId}` : '/api/MilkCollection';
@@ -753,6 +823,9 @@ export default function MilkCollectionManager({
   const filteredCollections = useMemo(() => {
     const filtered = collections.filter(c => {
       if (c.isDeleted) return false;
+      if (branchFilter === 'current' && selectedBranch?.id) {
+        if (c.branchId && String(c.branchId) !== String(selectedBranch.id)) return false;
+      }
       if (filterShift !== '' && Number(c.shift) !== Number(filterShift)) return false;
       if (filterStartDate) {
         const startUtms = new Date(filterStartDate).setHours(0, 0, 0, 0);
@@ -793,12 +866,12 @@ export default function MilkCollectionManager({
         (Number(b.id) - Number(a.id))
       );
     });
-  }, [collections, farmers, filterShift, filterStartDate, filterEndDate, searchQuery, sortBy]);
+  }, [collections, farmers, filterShift, filterStartDate, filterEndDate, searchQuery, sortBy, branchFilter, selectedBranch?.id]);
 
   return (
     <div className="space-y-5">
       {/* ----------------------------------------------------
-          0. TOP HEADER: Title & Subtitle
+          0. TOP HEADER: Title & Subtitle + Active Branch Bar
           ---------------------------------------------------- */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
         <div>
@@ -810,6 +883,69 @@ export default function MilkCollectionManager({
               ? 'Daily morning & evening milk collection, FAT/SNF automated testing, slips and payments'
               : 'दैनिक बिहानी तथा बेलुकी दूध संकलन, फ्याट/एसएनएफ स्वचालित परीक्षण, रसिद तथा हिसाब मिलान'}
           </p>
+        </div>
+      </div>
+
+      {/* Active Collection Branch Indicator Bar */}
+      <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-800 text-white p-3.5 sm:p-4 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 bg-white/15 backdrop-blur-xs rounded-xl shrink-0">
+            <Building className="w-5 h-5 text-emerald-200" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/30 text-emerald-100 border border-emerald-400/30">
+                {lang === 'en' ? 'Active Collection Branch' : 'सक्रिय संकलन शाखा'}
+              </span>
+              {selectedBranch?.isDefault && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-400 text-amber-950">
+                  <Star className="w-2.5 h-2.5 fill-amber-950" />
+                  {lang === 'en' ? 'Default / Primary' : 'मुख्य केन्द्र'}
+                </span>
+              )}
+            </div>
+            <div className="text-base font-black tracking-tight mt-0.5 flex items-center gap-2">
+              <span>{selectedBranch?.name || (lang === 'en' ? 'Main Collection Center' : 'मुख्य संकलन केन्द्र')}</span>
+              {selectedBranch?.code && (
+                <span className="text-xs font-mono font-bold text-emerald-200 bg-emerald-900/50 px-2 py-0.5 rounded-md">
+                  {selectedBranch.code}
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-emerald-100/90 flex flex-wrap items-center gap-x-4 gap-y-1 mt-0.5">
+              {selectedBranch?.inCharge && (
+                <span className="flex items-center gap-1">
+                  <User className="w-3 h-3 text-emerald-300" />
+                  <span>{selectedBranch.inCharge}</span>
+                </span>
+              )}
+              {selectedBranch?.phone && (
+                <span className="flex items-center gap-1 font-mono text-[11px]">
+                  <Phone className="w-3 h-3 text-emerald-300" />
+                  <span>{selectedBranch.phone}</span>
+                </span>
+              )}
+              {selectedBranch?.address && (
+                <span className="flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-emerald-300" />
+                  <span>{selectedBranch.address}</span>
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {isMultiBranchEnabled && (
+            <button
+              type="button"
+              onClick={handleOpenSwitchBranch}
+              className="px-3.5 py-2 text-xs font-bold bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+            >
+              <Building className="w-3.5 h-3.5 text-emerald-700" />
+              <span>{lang === 'en' ? 'Switch Branch' : 'शाखा परिवर्तन'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -990,16 +1126,18 @@ export default function MilkCollectionManager({
                       <span>{isDateLocked ? (lang === 'en' ? 'Locked' : 'लक गरिएको') : (lang === 'en' ? 'Lock Date' : 'मिति लक')}</span>
                     </button>
                   </div>
-                  <input
-                    type="datetime-local"
+                  <DateTimeReviewPicker
                     value={dateTimeLocal}
                     onChange={handleDateTimeChange}
                     disabled={isDateLocked}
                     readOnly={isDateLocked}
+                    lang={lang}
+                    showShiftHint
+                    label={lang === 'en' ? 'Date & Time' : 'मिति र समय'}
                     className={`w-full px-3.5 py-2 text-xs border rounded-xl outline-none transition ${
                       isDateLocked
                         ? 'border-amber-400 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 font-bold cursor-not-allowed opacity-90'
-                        : 'border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white focus:ring-2 focus:ring-blue-500'
+                        : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white hover:border-blue-400 focus:ring-2 focus:ring-blue-500 cursor-pointer'
                     }`}
                   />
                   {isDateLocked && (
@@ -1325,6 +1463,20 @@ export default function MilkCollectionManager({
             <option value="date_asc">{lang === 'en' ? 'Sort: Date (Oldest)' : 'क्रम: मिति (पुरानो पहिले)'}</option>
           </select>
 
+          {/* Branch Filter (when multiple branches enabled) */}
+          {isMultiBranchEnabled && branches.length > 1 && (
+            <select
+              value={branchFilter}
+              onChange={(e) => setBranchFilter(e.target.value)}
+              className="px-3 py-1.5 text-xs font-semibold border border-emerald-300 dark:border-emerald-700 bg-emerald-50/60 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200 rounded-xl outline-none cursor-pointer"
+            >
+              <option value="all">{lang === 'en' ? 'All Branches' : 'सबै शाखाहरू'}</option>
+              <option value="current">
+                {lang === 'en' ? `This Branch (${selectedBranch?.code || 'Active'})` : `यो शाखा मात्र (${selectedBranch?.code || 'सक्रिय'})`}
+              </option>
+            </select>
+          )}
+
           {/* Reset Filters (if active) */}
           {(filterStartDate || filterEndDate || filterShift || sortBy !== 'recent') && (
             <button
@@ -1379,6 +1531,7 @@ export default function MilkCollectionManager({
                 <th className="py-3 px-4">SNF</th>
                 <th className="py-3 px-4">{lang === 'en' ? 'Total Price' : 'जम्मा रकम'}</th>
                 <th className="py-3 px-4">{lang === 'en' ? 'Shift' : 'शिफ्ट'}</th>
+                {isMultiBranchEnabled && <th className="py-3 px-4">{lang === 'en' ? 'Branch' : 'शाखा'}</th>}
                 <th className="py-3 px-4">{lang === 'en' ? 'Date' : 'मिति'}</th>
                 <th className="py-3 px-4 text-center">{lang === 'en' ? 'Action' : 'कार्य'}</th>
               </tr>
@@ -1386,7 +1539,7 @@ export default function MilkCollectionManager({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredCollections.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-400 dark:text-slate-500 font-medium">
+                  <td colSpan={isMultiBranchEnabled ? 11 : 10} className="py-12 text-center text-slate-400 dark:text-slate-500 font-medium">
                     {lang === 'en' ? 'No milk collection records found.' : 'कुनै दूध संकलन रेकर्ड भेटिएन ।'}
                   </td>
                 </tr>
@@ -1472,6 +1625,16 @@ export default function MilkCollectionManager({
                             : (lang === 'en' ? 'Evening' : 'बेलुकी')}
                         </span>
                       </td>
+
+                      {/* Branch */}
+                      {isMultiBranchEnabled && (
+                        <td className="py-3 px-4">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                            <Building className="w-2.5 h-2.5 text-slate-400" />
+                            <span>{col.branchName || 'Main'}</span>
+                          </span>
+                        </td>
+                      )}
 
                       {/* Date */}
                       <td className="py-3 px-4 font-mono text-slate-500 dark:text-slate-400">
@@ -1793,6 +1956,165 @@ export default function MilkCollectionManager({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ----------------------------------------------------
+          5. Branch Selection Prompt Modal (When Multi-Branch Enabled)
+          ---------------------------------------------------- */}
+      {branchPromptOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full overflow-hidden">
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-800 p-5 text-white flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 bg-white/15 backdrop-blur-xs rounded-xl shrink-0">
+                  <Building className="w-6 h-6 text-emerald-200" />
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-base">
+                    {lang === 'en' ? 'Select Milk Collection Branch' : 'दूध संकलन शाखा / केन्द्र छनोट गर्नुहोस्'}
+                  </h3>
+                  <p className="text-xs text-emerald-100/90 mt-0.5">
+                    {lang === 'en'
+                      ? 'Select the active branch or center where you are recording milk intake today'
+                      : 'आज दूध संकलन गर्नका लागि सक्रिय शाखा वा संकलन केन्द्र रोज्नुहोस्'}
+                  </p>
+                </div>
+              </div>
+              {selectedBranch && (
+                <button
+                  type="button"
+                  onClick={() => setBranchPromptOpen(false)}
+                  className="p-1.5 rounded-lg hover:bg-white/20 transition cursor-pointer"
+                  title={lang === 'en' ? 'Close' : 'बन्द गर्नुहोस्'}
+                >
+                  <X className="w-5 h-5 text-white" />
+                </button>
+              )}
+            </div>
+
+            {/* Modal Body: Branch Cards */}
+            <div className="p-5 max-h-[65vh] overflow-y-auto space-y-3">
+              {loadingBranches ? (
+                <div className="py-8 text-center text-slate-400 font-semibold animate-pulse">
+                  {lang === 'en' ? 'Loading branches...' : 'शाखाहरू लोड हुँदैछ...'}
+                </div>
+              ) : branches.length === 0 ? (
+                <div className="p-4 bg-slate-50 dark:bg-slate-800 rounded-xl text-center text-xs text-slate-500">
+                  {lang === 'en'
+                    ? 'No branches configured yet. Using primary main center.'
+                    : 'कुनै शाखा भेटिएन। मुख्य केन्द्र प्रयोग गरिनेछ।'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2.5">
+                  {branches.map((b) => {
+                    const isCurrent = selectedBranch?.id === b.id;
+                    return (
+                      <div
+                        key={b.id}
+                        onClick={() => handleSelectBranch(b)}
+                        className={`p-4 rounded-xl border transition-all cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          isCurrent
+                            ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-500 ring-2 ring-emerald-500/30'
+                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:border-emerald-400 hover:bg-slate-50 dark:hover:bg-slate-800/80 shadow-2xs'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className={`p-2.5 rounded-xl shrink-0 mt-0.5 ${
+                            isCurrent
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
+                          }`}>
+                            <Building className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-100/80 dark:bg-emerald-950 px-2 py-0.5 rounded">
+                                {b.code || 'BR-01'}
+                              </span>
+                              <h4 className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                                {b.name}
+                              </h4>
+                              {b.isDefault && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-300">
+                                  <Star className="w-2.5 h-2.5 fill-amber-600 text-amber-600" />
+                                  {lang === 'en' ? 'Primary' : 'मुख्य'}
+                                </span>
+                              )}
+                              {isCurrent && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900 dark:bg-emerald-900 dark:text-emerald-200">
+                                  <Check className="w-2.5 h-2.5" />
+                                  {lang === 'en' ? 'Active' : 'सक्रिय'}
+                                </span>
+                              )}
+                            </div>
+                            {b.nameInNepali && b.nameInNepali !== b.name && (
+                              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                                {b.nameInNepali}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400 mt-1.5">
+                              {b.inCharge && (
+                                <span className="flex items-center gap-1">
+                                  <User className="w-3 h-3 text-slate-400" />
+                                  <span>{b.inCharge}</span>
+                                </span>
+                              )}
+                              {b.phone && (
+                                <span className="flex items-center gap-1 font-mono text-[11px]">
+                                  <Phone className="w-3 h-3 text-slate-400" />
+                                  <span>{b.phone}</span>
+                                </span>
+                              )}
+                              {b.address && (
+                                <span className="flex items-center gap-1">
+                                  <MapPin className="w-3 h-3 text-slate-400" />
+                                  <span>{b.address}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 flex sm:flex-col items-end justify-between sm:justify-center">
+                          <button
+                            type="button"
+                            className={`px-3.5 py-1.5 text-xs font-bold rounded-xl transition flex items-center gap-1 ${
+                              isCurrent
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-700 hover:bg-emerald-600 hover:text-white text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            <span>{isCurrent ? (lang === 'en' ? 'Selected' : 'छानिएको') : (lang === 'en' ? 'Select & Start' : 'रोज्नुहोस्')}</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+              <span>
+                {lang === 'en'
+                  ? 'Milk collections will be tagged with this branch location.'
+                  : 'संकलन गरिएका दूध यस शाखाको हिसाबमा प्रविष्ट हुनेछ।'}
+              </span>
+              {selectedBranch && (
+                <button
+                  type="button"
+                  onClick={() => setBranchPromptOpen(false)}
+                  className="px-4 py-1.5 font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition cursor-pointer"
+                >
+                  {lang === 'en' ? 'Keep Current' : 'हालकै राख्नुहोस्'}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -3,7 +3,7 @@ import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
-import { multiTenantDb } from './multiTenantDb.js';
+import { multiTenantDb, normalizeAndValidatePhone } from './multiTenantDb.js';
 import { authenticate, generateToken, resolveTenantId, hashPassword } from './auth.js';
 import { generateTenantExcelBackup } from './excelBackup.js';
 
@@ -11,7 +11,14 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
+
+process.on('uncaughtException', (err) => {
+  console.error('[Dairy Backend Uncaught Exception]:', err);
+});
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[Dairy Backend Unhandled Rejection]:', reason);
+});
 
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
@@ -514,6 +521,13 @@ app.post('/api/Customer', (req, res) => {
   const tid = resolveTenantId(req);
   const tData = multiTenantDb.getTenantData(tid);
 
+  let validatedPhone = '';
+  try {
+    validatedPhone = normalizeAndValidatePhone(req.body.phone);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
   const nextCode = tData.customers.length > 0
     ? Math.max(...tData.customers.map(c => Number(c.code) || 0)) + 1
     : 1;
@@ -524,7 +538,7 @@ app.post('/api/Customer', (req, res) => {
     nameInNepali: req.body.nameInNepali || '',
     nameInEnglish: req.body.nameInEnglish || '',
     customerType: Number(req.body.customerType) || 1,
-    phone: req.body.phone || '',
+    phone: validatedPhone,
     address: req.body.address || '',
     provinceId: req.body.provinceId || '',
     provinceName: req.body.provinceName || '',
@@ -561,9 +575,18 @@ app.put('/api/Customer/:customerId', (req, res) => {
   const idx = tData.customers.findIndex(c => c.id === Number(req.params.customerId));
   if (idx === -1) return res.status(404).json({ error: 'Customer not found' });
 
+  const updates = { ...req.body };
+  if (updates.phone !== undefined) {
+    try {
+      updates.phone = normalizeAndValidatePhone(updates.phone);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+
   tData.customers[idx] = {
     ...tData.customers[idx],
-    ...req.body,
+    ...updates,
     id: Number(req.params.customerId),
     lastUpdatedDateTimeUtms: Date.now()
   };
@@ -601,6 +624,192 @@ app.delete('/api/Customer/:customerId', (req, res) => {
 });
 
 // ============================================================================
+// 2B. BRANCHES & COLLECTION CENTERS APIS
+// ============================================================================
+
+const ensureTenantBranches = (tData, tid) => {
+  if (!tData.branches || !Array.isArray(tData.branches)) {
+    tData.branches = [];
+  }
+  if (tData.branches.filter(b => !b.isDeleted).length === 0) {
+    const tenantMeta = (multiTenantDb.platform.tenants || []).find(t => t.id === tid);
+    tData.branches.push({
+      id: 1,
+      code: 'BR-01',
+      name: 'Main Collection Center',
+      nameInNepali: 'मुख्य संकलन केन्द्र',
+      address: tenantMeta?.address || 'Head Office',
+      phone: tenantMeta?.phone || '',
+      inCharge: tenantMeta?.managerName || 'Main In-Charge',
+      isDefault: true,
+      isActive: true,
+      createdAtUtms: Date.now()
+    });
+    multiTenantDb.saveTenantData(tid, tData);
+  }
+  return tData.branches;
+};
+
+// GET /api/Branch
+app.get('/api/Branch', (req, res) => {
+  const tid = resolveTenantId(req);
+  const tData = multiTenantDb.getTenantData(tid);
+  const branches = ensureTenantBranches(tData, tid);
+  const list = branches.filter(b => !b.isDeleted);
+  res.json({ totalCount: list.length, items: list });
+});
+
+// POST /api/Branch
+app.post('/api/Branch', (req, res) => {
+  const tid = resolveTenantId(req);
+  const tData = multiTenantDb.getTenantData(tid);
+  ensureTenantBranches(tData, tid);
+
+  const tenantMeta = (multiTenantDb.platform.tenants || []).find(t => t.id === tid);
+
+  // Enforce multiBranch module permission from Developer Console
+  const isMultiBranchEnabled = Boolean(tenantMeta?.modules?.multiBranch);
+  const activeBranches = (tData.branches || []).filter(b => !b.isDeleted);
+
+  if (!isMultiBranchEnabled && activeBranches.length >= 1) {
+    return res.status(403).json({
+      error: 'Multiple branches is currently disabled for this dairy. Please enable "Multiple Branches" in the Developer Console to add more branches.'
+    });
+  }
+
+  const { name, nameInNepali, code, address, phone, inCharge, isActive = true } = req.body;
+  if (!name || !name.trim()) {
+    return res.status(400).json({ error: 'Branch name is required' });
+  }
+
+  let validatedPhone = '';
+  try {
+    validatedPhone = normalizeAndValidatePhone(phone);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  const nextId = tData.branches.reduce((max, b) => Math.max(max, Number(b.id) || 0), 0) + 1;
+  const branchCode = code && code.trim() ? code.trim().toUpperCase() : `BR-0${nextId}`;
+
+  if (tData.branches.some(b => !b.isDeleted && b.code && b.code.toLowerCase() === branchCode.toLowerCase())) {
+    return res.status(400).json({ error: `Branch code "${branchCode}" already exists` });
+  }
+
+  const newBranch = {
+    id: nextId,
+    code: branchCode,
+    name: name.trim(),
+    nameInNepali: nameInNepali ? nameInNepali.trim() : name.trim(),
+    address: address ? address.trim() : '',
+    phone: validatedPhone,
+    inCharge: inCharge ? inCharge.trim() : '',
+    isDefault: activeBranches.length === 0,
+    isActive: Boolean(isActive),
+    createdAtUtms: Date.now()
+  };
+
+  tData.branches.push(newBranch);
+  multiTenantDb.saveTenantData(tid, tData);
+
+  recordActivity(req, {
+    action: 'BRANCH_CREATED',
+    category: 'Branch Management',
+    actionLabelNe: `नयाँ शाखा सिर्जना: ${newBranch.name}`,
+    actionLabelEn: `Created Branch: ${newBranch.name} (${newBranch.code})`,
+    details: `Added new collection branch ${newBranch.name} with code ${newBranch.code}`,
+    referenceId: `BR-${newBranch.id}`
+  });
+
+  res.status(201).json(newBranch);
+});
+
+// PUT /api/Branch/:id
+app.put('/api/Branch/:id', (req, res) => {
+  const tid = resolveTenantId(req);
+  const tData = multiTenantDb.getTenantData(tid);
+  const branchId = Number(req.params.id);
+  ensureTenantBranches(tData, tid);
+
+  const branch = tData.branches.find(b => b.id === branchId && !b.isDeleted);
+  if (!branch) return res.status(404).json({ error: 'Branch not found' });
+
+  const { name, nameInNepali, code, address, phone, inCharge, isActive, isDefault } = req.body;
+  if (name !== undefined) branch.name = name.trim();
+  if (nameInNepali !== undefined) branch.nameInNepali = nameInNepali.trim();
+  if (code !== undefined) {
+    const newCode = code.trim().toUpperCase();
+    if (tData.branches.some(b => !b.isDeleted && b.id !== branchId && b.code && b.code.toLowerCase() === newCode.toLowerCase())) {
+      return res.status(400).json({ error: `Branch code "${newCode}" is already in use` });
+    }
+    branch.code = newCode;
+  }
+  if (address !== undefined) branch.address = address.trim();
+  if (phone !== undefined) {
+    try {
+      branch.phone = normalizeAndValidatePhone(phone);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+  if (inCharge !== undefined) branch.inCharge = inCharge.trim();
+  if (isActive !== undefined) branch.isActive = Boolean(isActive);
+
+  if (isDefault) {
+    tData.branches.forEach(b => { b.isDefault = (b.id === branchId); });
+  }
+
+  branch.updatedAtUtms = Date.now();
+  multiTenantDb.saveTenantData(tid, tData);
+
+  recordActivity(req, {
+    action: 'BRANCH_UPDATED',
+    category: 'Branch Management',
+    actionLabelNe: `शाखा विवरण अद्यावधिक: ${branch.name}`,
+    actionLabelEn: `Updated Branch: ${branch.name} (${branch.code})`,
+    details: `Updated collection branch ${branch.name} details`,
+    referenceId: `BR-${branch.id}`
+  });
+
+  res.json(branch);
+});
+
+// DELETE /api/Branch/:id
+app.delete('/api/Branch/:id', (req, res) => {
+  const tid = resolveTenantId(req);
+  const tData = multiTenantDb.getTenantData(tid);
+  const branchId = Number(req.params.id);
+  ensureTenantBranches(tData, tid);
+
+  const branch = tData.branches.find(b => b.id === branchId && !b.isDeleted);
+  if (!branch) return res.status(404).json({ error: 'Branch not found' });
+
+  const activeBranches = tData.branches.filter(b => !b.isDeleted);
+  if (activeBranches.length <= 1) {
+    return res.status(400).json({ error: 'Cannot delete the only remaining branch. At least one branch must exist.' });
+  }
+
+  if (branch.isDefault) {
+    return res.status(400).json({ error: 'Cannot delete the default primary branch. Please set another branch as default first.' });
+  }
+
+  branch.isDeleted = true;
+  branch.deletedAtUtms = Date.now();
+  multiTenantDb.saveTenantData(tid, tData);
+
+  recordActivity(req, {
+    action: 'BRANCH_DELETED',
+    category: 'Branch Management',
+    actionLabelNe: `शाखा हटाइयो: ${branch.name}`,
+    actionLabelEn: `Deleted Branch: ${branch.name} (${branch.code})`,
+    details: `Removed branch ${branch.name}`,
+    referenceId: `BR-${branch.id}`
+  });
+
+  res.json({ success: true, message: 'Branch deleted' });
+});
+
+// ============================================================================
 // 3. MILK COLLECTION APIS
 // ============================================================================
 
@@ -627,10 +836,13 @@ app.get('/api/MilkCollection', (req, res) => {
   const tData = multiTenantDb.getTenantData(tid);
   let list = tData.milkCollections.filter(c => !c.isDeleted);
 
-  const { customerId, shift, startDateUtms, endDateUtms, filter, sortBy = 'recent', maxResultCount = 50, skipCount = 0 } = req.query;
+  const { customerId, shift, startDateUtms, endDateUtms, filter, branchId, sortBy = 'recent', maxResultCount = 50, skipCount = 0 } = req.query;
 
   if (customerId) {
     list = list.filter(c => c.farmerId === Number(customerId));
+  }
+  if (branchId !== undefined && branchId !== null && branchId !== '') {
+    list = list.filter(c => Number(c.branchId) === Number(branchId));
   }
   if (shift !== undefined && shift !== null && shift !== '') {
     list = list.filter(c => c.shift === Number(shift));
@@ -819,10 +1031,16 @@ app.post('/api/MilkCollection', (req, res) => {
       : calculatedRate * quantity
   );
 
+  const rawBranchId = req.body.branchId !== undefined ? req.body.branchId : (req.body.branch?.id !== undefined ? req.body.branch.id : null);
+  const rawBranchName = req.body.branchName || req.body.branch?.name || '';
+  const branchId = rawBranchId ? Number(rawBranchId) : null;
+
   const activityTs = nextCollectionActivityTs(tData.milkCollections);
   const newCollection = {
     id: activityTs,
     farmerId: Number(custId),
+    branchId: branchId || null,
+    branchName: rawBranchName || '',
     quantity: round2(quantity),
     shift: shiftVal,
     fat: round2(fat),
@@ -883,9 +1101,14 @@ app.put('/api/MilkCollection/:milkCollectionId', (req, res) => {
   const qtyDelta = round2(quantity - (Number(existing.quantity) || 0));
 
   const activityTs = nextCollectionActivityTs(tData.milkCollections);
+  const updatedBranchId = req.body.branchId !== undefined ? (req.body.branchId ? Number(req.body.branchId) : null) : existing.branchId;
+  const updatedBranchName = req.body.branchName !== undefined ? req.body.branchName : existing.branchName;
+
   tData.milkCollections[idx] = {
     ...existing,
     farmerId: customerId ? Number(customerId) : existing.farmerId,
+    branchId: updatedBranchId || null,
+    branchName: updatedBranchName || '',
     quantity: round2(quantity),
     shift: Shift !== undefined ? Number(Shift) : existing.shift,
     fat: round2(fat),
@@ -2968,25 +3191,34 @@ app.post('/api/platform/support-grant', (req, res) => {
 
 // GET /api/Tenant
 app.get('/api/Tenant', (req, res) => {
-  const list = multiTenantDb.platform.tenants.filter(t => !t.isDeleted);
+  const list = multiTenantDb.getAllTenants();
   res.json({ totalCount: list.length, items: list });
 });
 
 // GET /api/Tenant/:tenantId
 app.get('/api/Tenant/:tenantId', (req, res) => {
-  const tenant = multiTenantDb.platform.tenants.find(t => t.id === Number(req.params.tenantId) && !t.isDeleted);
+  const all = multiTenantDb.getAllTenants();
+  const tenant = all.find(t => t.id === Number(req.params.tenantId));
   if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
   res.json(tenant);
 });
 
 // POST /api/Tenant
 app.post('/api/Tenant', (req, res) => {
+  let validatedPhone = '';
+  try {
+    validatedPhone = normalizeAndValidatePhone(req.body.phone);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
   const newTenant = {
     id: Date.now(),
     name: req.body.name || `dairy_${Date.now()}`,
     host: req.body.host || '',
     organizationName: req.body.organizationName || 'New Dairy Cooperative',
     address: req.body.address || '',
+    phone: validatedPhone,
     timezone: req.body.timezone || 'Asia/Kathmandu',
     expirationDateTimeUtms: Date.now() + 365 * 86400000,
     subscriptionAmount: Number(req.body.subscriptionAmount) || 30000,
@@ -3011,9 +3243,18 @@ app.put('/api/Tenant/:tenantId', (req, res) => {
   const idx = multiTenantDb.platform.tenants.findIndex(t => t.id === Number(req.params.tenantId));
   if (idx === -1) return res.status(404).json({ error: 'Tenant not found' });
 
+  const updates = { ...req.body };
+  if (updates.phone !== undefined) {
+    try {
+      updates.phone = normalizeAndValidatePhone(updates.phone);
+    } catch (err) {
+      return res.status(400).json({ error: err.message });
+    }
+  }
+
   multiTenantDb.platform.tenants[idx] = {
     ...multiTenantDb.platform.tenants[idx],
-    ...req.body,
+    ...updates,
     id: Number(req.params.tenantId)
   };
   multiTenantDb.savePlatform();
@@ -3123,6 +3364,28 @@ app.delete('/api/Unit/:unitId', (req, res) => {
 // 14. USER MANAGEMENT APIS
 // ============================================================================
 
+const TENANT_ASSIGNABLE_ROLES = ['Admin', 'User'];
+
+function normalizeTenantRoleList(rawRoles) {
+  const inputList = Array.isArray(rawRoles) ? rawRoles : [rawRoles || 'User'];
+  const cleaned = inputList.map(r => String(r || '').trim()).filter(Boolean);
+  const hasRestricted = cleaned.some(r => {
+    const low = r.toLowerCase();
+    return low === 'superadmin' || low === 'developer';
+  });
+  if (hasRestricted) {
+    return { error: 'Software Administrator (SuperAdmin) role cannot be assigned from the dairy user portal.' };
+  }
+  const valid = cleaned.filter(r => TENANT_ASSIGNABLE_ROLES.includes(r));
+  return { roles: valid.length > 0 ? [valid[0]] : ['User'] };
+}
+
+function canCallerManageRoles(req) {
+  if (!req.user) return true;
+  const callerRoles = Array.isArray(req.user.roles) ? req.user.roles : [req.user.role || 'User'];
+  return callerRoles.includes('Admin') || callerRoles.includes('SuperAdmin');
+}
+
 // GET /api/UserManager
 app.get('/api/UserManager', (req, res) => {
   const hasTenantHeader = req.headers['x-tenant-id'] !== undefined;
@@ -3139,18 +3402,38 @@ app.get('/api/UserManager', (req, res) => {
 // GET /api/UserManager/UserRole
 app.get('/api/UserManager/UserRole', (req, res) => {
   res.json([
-    { id: 1, name: 'SuperAdmin' },
-    { id: 2, name: 'Admin' },
-    { id: 3, name: 'User' }
+    {
+      id: 2,
+      name: 'Admin',
+      labelEn: 'Dairy Manager',
+      labelNe: 'डेरी व्यवस्थापक',
+      canAssignRoles: true
+    },
+    {
+      id: 3,
+      name: 'User',
+      labelEn: 'Counter Staff',
+      labelNe: 'काउन्टर कर्मचारी',
+      canAssignRoles: false
+    }
   ]);
 });
 
 // POST /api/UserManager
 app.post('/api/UserManager', (req, res) => {
+  if (!canCallerManageRoles(req)) {
+    return res.status(403).json({ error: 'Only Dairy Managers can create accounts and assign roles.' });
+  }
+
   const { email = '', username, name, password = 'Password123', roles = ['User'], tenantId } = req.body;
   const rawIdentifier = (username || email || '').trim();
   if (!rawIdentifier || !name || !String(name).trim()) {
     return res.status(400).json({ error: 'Username and name are required' });
+  }
+
+  const roleCheck = normalizeTenantRoleList(roles);
+  if (roleCheck.error) {
+    return res.status(403).json({ error: roleCheck.error });
   }
 
   const resolvedTenantId = Number(tenantId) || resolveTenantId(req);
@@ -3164,17 +3447,24 @@ app.post('/api/UserManager', (req, res) => {
     return res.status(400).json({ error: err.message });
   }
 
+  const caller = resolveUser(req);
+  const nowUtms = Date.now();
+
   const newUser = {
-    id: Date.now(),
+    id: nowUtms,
     tenantId: resolvedTenantId,
     username: resolvedUsername,
     email: resolvedEmail,
     name: String(name).trim(),
     passwordHash: hashPassword(password),
-    roles: Array.isArray(roles) ? roles : [roles],
+    roles: roleCheck.roles,
+    assignedBy: caller.name || caller.username || 'Dairy Manager',
+    assignedByUsername: caller.username || '',
+    assignedByRole: Array.isArray(caller.roles) ? caller.roles[0] : 'Admin',
+    assignedAtUtms: nowUtms,
     isActive: true,
     isDeleted: false,
-    creationDateTimeUtms: Date.now()
+    creationDateTimeUtms: nowUtms
   };
 
   multiTenantDb.platform.users.push(newUser);
@@ -3184,18 +3474,73 @@ app.post('/api/UserManager', (req, res) => {
     category: 'System Configuration',
     actionLabelNe: 'नयाँ प्रयोगकर्ता सिर्जना',
     actionLabelEn: 'Created User Account',
-    details: `Created user ${newUser.name} (@${newUser.username}, roles: ${newUser.roles.join(', ')})`,
+    details: `Created user ${newUser.name} (@${newUser.username}, role: ${newUser.roles.join(', ')}) — assigned by ${newUser.assignedBy}`,
     referenceId: `USR-${newUser.id}`
   });
   const { passwordHash, ...safeUser } = newUser;
   res.status(201).json(safeUser);
 });
 
+// PUT /api/UserManager/:userId/role
+app.put('/api/UserManager/:userId/role', (req, res) => {
+  if (!canCallerManageRoles(req)) {
+    return res.status(403).json({ error: 'Only Dairy Managers can assign or change user roles.' });
+  }
+
+  const tid = resolveTenantId(req);
+  const user = multiTenantDb.platform.users.find(
+    u => u.id === Number(req.params.userId) && !u.isDeleted && Number(u.tenantId) === Number(tid)
+  );
+  if (!user) return res.status(404).json({ error: 'User not found' });
+
+  if ((user.roles || []).includes('SuperAdmin')) {
+    return res.status(403).json({
+      error: 'Software Administrator accounts cannot be modified from the dairy user portal.'
+    });
+  }
+
+  const caller = resolveUser(req);
+  if (Number(user.id) === Number(caller.id)) {
+    return res.status(400).json({ error: 'You cannot change your own role while signed in.' });
+  }
+
+  const roleCheck = normalizeTenantRoleList(req.body.roles || req.body.role);
+  if (roleCheck.error) {
+    return res.status(403).json({ error: roleCheck.error });
+  }
+
+  const oldRoles = (user.roles || ['User']).join(', ');
+  user.roles = roleCheck.roles;
+  user.assignedBy = caller.name || caller.username || 'Dairy Manager';
+  user.assignedByUsername = caller.username || '';
+  user.assignedByRole = Array.isArray(caller.roles) ? caller.roles[0] : 'Admin';
+  user.assignedAtUtms = Date.now();
+
+  multiTenantDb.savePlatform();
+  recordActivity(req, {
+    action: 'ASSIGN_USER_ROLE',
+    category: 'Security & Auth',
+    actionLabelNe: 'कर्मचारी भूमिका परिवर्तन',
+    actionLabelEn: 'Assigned User Role',
+    details: `Updated role for ${user.name} (@${deriveUserHandle(user.username, user.email, user.name)}) from ${oldRoles} to ${user.roles.join(', ')} — assigned by ${user.assignedBy}`,
+    referenceId: `USR-${user.id}`
+  });
+
+  const { passwordHash, ...safeUser } = user;
+  res.json(safeUser);
+});
+
 // POST /api/UserManager/reset-password
 app.post('/api/UserManager/reset-password', (req, res) => {
+  if (!canCallerManageRoles(req)) {
+    return res.status(403).json({ error: 'Only Dairy Managers can reset user passwords.' });
+  }
   const { userId, newPassword = 'Password123' } = req.body;
   const user = multiTenantDb.platform.users.find(u => u.id === Number(userId));
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if ((user.roles || []).includes('SuperAdmin')) {
+    return res.status(403).json({ error: 'Software Administrator passwords can only be managed via Developer Console.' });
+  }
 
   user.passwordHash = hashPassword(newPassword);
   multiTenantDb.savePlatform();
@@ -3212,9 +3557,19 @@ app.post('/api/UserManager/reset-password', (req, res) => {
 
 // POST /api/UserManager/toggle-status
 app.post('/api/UserManager/toggle-status', (req, res) => {
+  if (!canCallerManageRoles(req)) {
+    return res.status(403).json({ error: 'Only Dairy Managers can activate or deactivate accounts.' });
+  }
   const { userId } = req.body;
   const user = multiTenantDb.platform.users.find(u => u.id === Number(userId));
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if ((user.roles || []).includes('SuperAdmin')) {
+    return res.status(403).json({ error: 'Software Administrator accounts cannot be disabled from the dairy user portal.' });
+  }
+  const caller = resolveUser(req);
+  if (Number(user.id) === Number(caller.id)) {
+    return res.status(400).json({ error: 'You cannot deactivate your own active account.' });
+  }
 
   user.isActive = !user.isActive;
   multiTenantDb.savePlatform();

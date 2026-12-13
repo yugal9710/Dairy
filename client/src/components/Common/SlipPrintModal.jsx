@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Printer, X, MessageCircle, Copy, Check, Phone, Zap } from 'lucide-react';
 import { formatNepaliCurrency } from '../../utils/nepaliDate';
 import { useLanguage } from '../../context/LanguageContext';
+import { sanitizePhoneInput, MAX_PHONE_DIGITS } from '../../utils/numberInput';
 import {
   resolveBillContact,
   buildWhatsAppBillMessage,
@@ -111,10 +112,12 @@ export default function SlipPrintModal({ isOpen, onClose, slipType, data, tenant
               <Phone className="w-3.5 h-3.5 text-emerald-700 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="tel"
+                inputMode="numeric"
+                maxLength={MAX_PHONE_DIGITS}
                 value={whatsappPhone}
-                onChange={(e) => setWhatsappPhone(e.target.value)}
+                onChange={(e) => setWhatsappPhone(sanitizePhoneInput(e.target.value))}
                 placeholder={lang === 'en' ? 'Customer WhatsApp # (e.g. 98XXXXXXXX)' : 'ग्राहकको व्हाट्सएप नम्बर (जस्तै 98...)'}
-                className="w-full pl-8 pr-2.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 rounded-lg text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full pl-8 pr-2.5 py-1.5 text-xs font-semibold bg-white border border-emerald-300 rounded-lg text-slate-800 outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
               />
             </div>
 

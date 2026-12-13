@@ -21,6 +21,7 @@ import {
 import { formatNepaliCurrency } from '../../utils/nepaliDate';
 import { useLanguage } from '../../context/LanguageContext';
 import FarmerProfileModal from '../Common/FarmerProfileModal';
+import DateTimeReviewPicker from '../Common/DateTimeReviewPicker';
 import {
   openWhatsAppBill,
   maybeAutoSendWhatsApp,
@@ -941,11 +942,11 @@ export default function FarmerPaymentManager({
                       </td>
 
                       <td className="py-2.5 px-4 text-right text-slate-700 dark:text-slate-300 font-mono">
-                        {formatNepaliCurrency(d.perLiterRate || d.rate || 0)}
+                        {formatNepaliCurrency(d.perLiterRate ?? d.rate ?? 0)}
                       </td>
 
                       <td className="py-2.5 px-4 text-right font-bold text-emerald-700 dark:text-emerald-400">
-                        {formatNepaliCurrency(d.totalAmount || d.amount || 0)}
+                        {formatNepaliCurrency(d.totalPrice ?? d.totalAmount ?? d.amount ?? (Number(d.quantity || 0) * Number(d.rate || 0)))}
                       </td>
                     </tr>
                   );
@@ -1193,11 +1194,12 @@ export default function FarmerPaymentManager({
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                   {lang === 'en' ? 'Payment Date & Time' : 'भुक्तानी मिति र समय'}
                 </label>
-                <input
-                  type="datetime-local"
+                <DateTimeReviewPicker
                   value={dateTimeLocal}
                   onChange={(e) => setDateTimeLocal(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none"
+                  lang={lang}
+                  label={lang === 'en' ? 'Payment Date & Time' : 'भुक्तानी मिति र समय'}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-500 outline-none cursor-pointer"
                 />
               </div>
 

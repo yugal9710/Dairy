@@ -24,6 +24,8 @@ import { formatNepaliCurrency } from '../../utils/nepaliDate';
 import { useLanguage } from '../../context/LanguageContext';
 import { preventNegativeKey, nonNegativeValue } from '../../utils/numberInput';
 import { openWhatsAppBill, maybeAutoSendWhatsApp } from '../../utils/whatsappBill';
+import DateTimeReviewPicker from '../Common/DateTimeReviewPicker';
+import QuickCustomerModal from '../Common/QuickCustomerModal';
 
 export default function OrderManager({
   futureOrders = [],
@@ -65,6 +67,21 @@ export default function OrderManager({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerSearch, setPickerSearch] = useState('');
   const [selectedInPicker, setSelectedInPicker] = useState({});
+
+  // Quick New Customer Modal State
+  const [quickCustModalOpen, setQuickCustModalOpen] = useState(false);
+  const [newlyCreatedCustomers, setNewlyCreatedCustomers] = useState([]);
+
+  const availableCustomers = useMemo(() => {
+    const map = new Map();
+    customers.forEach(c => {
+      if (c && !c.isDeleted) map.set(Number(c.id), c);
+    });
+    newlyCreatedCustomers.forEach(c => {
+      if (c && !c.isDeleted && !map.has(Number(c.id))) map.set(Number(c.id), c);
+    });
+    return Array.from(map.values());
+  }, [customers, newlyCreatedCustomers]);
 
   // Financial KPI calculations (exclude cancelled orders from active totals)
   const validOrders = useMemo(() => futureOrders.filter(o => !o.isDeleted && o.status !== 'Cancelled'), [futureOrders]);
@@ -251,7 +268,7 @@ export default function OrderManager({
     setLoading(true);
     try {
       const safeDeposit = Math.min(totalAmount, depositVal);
-      const cust = customers.find(c => c.id === Number(customerId));
+      const cust = availableCustomers.find(c => c.id === Number(customerId));
       const res = await fetch('/api/Order/future-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -843,15 +860,21 @@ export default function OrderManager({
                   <select
                     value={customerId}
                     onChange={(e) => {
-                      setCustomerId(e.target.value);
-                      const matched = customers.find(c => c.id === Number(e.target.value));
+                      const val = e.target.value;
+                      if (val === '__new__') {
+                        setQuickCustModalOpen(true);
+                        return;
+                      }
+                      setCustomerId(val);
+                      const matched = availableCustomers.find(c => c.id === Number(val));
                       if (matched && matched.address) setDeliveryAddress(matched.address);
                     }}
                     required
                     className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
                   >
                     <option value="">{lang === 'en' ? '-- Select Customer --' : '-- ग्राहक छान्नुहोस् --'}</option>
-                    {customers.filter(c => !c.isDeleted).map(c => (
+                    <option value="__new__">{lang === 'en' ? '+ Add New Customer...' : '+ नयाँ ग्राहक दर्ता गर्नुहोस्...'}</option>
+                    {availableCustomers.map(c => (
                       <option key={c.id} value={c.id}>
                         #{c.code} - {lang === 'en' ? (c.nameInEnglish || c.nameInNepali) : (c.nameInNepali || c.nameInEnglish)}
                       </option>
@@ -863,12 +886,12 @@ export default function OrderManager({
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
                     {lang === 'en' ? 'Scheduled Delivery Date & Time' : 'डेलिभरी मिति र समय'}
                   </label>
-                  <input
-                    type="datetime-local"
+                  <DateTimeReviewPicker
                     value={deliveryDate}
                     onChange={(e) => setDeliveryDate(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-blue-500 outline-none"
+                    lang={lang}
+                    label={lang === 'en' ? 'Scheduled Delivery Date & Time' : 'डेलिभरी मिति र समय'}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-blue-500 outline-none cursor-pointer"
                   />
                 </div>
               </div>
@@ -1512,6 +1535,20 @@ export default function OrderManager({
           </div>
         </div>
       )}
+
+      <QuickCustomerModal
+        isOpen={quickCustModalOpen}
+        onClose={() => setQuickCustModalOpen(false)}
+        customers={availableCustomers}
+        lang={lang}
+        defaultCustomerType={2}
+        onCreated={(created) => {
+          setNewlyCreatedCustomers(prev => [...prev, created]);
+          if (created?.id) setCustomerId(String(created.id));
+          if (created?.address) setDeliveryAddress(created.address);
+          if (onRefresh) onRefresh();
+        }}
+      />
     </div>
   );
 }

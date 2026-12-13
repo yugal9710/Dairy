@@ -72,6 +72,7 @@ export function generateTenantExcelBackup(tenantMeta, tData, multiTenantDb) {
     const farmer = (tData.customers || []).find(f => f.id === c.farmerId) || {};
     return {
       'Slip #': c.slipNumber || c.id,
+      'Branch': c.branchName || 'Main Collection Center',
       'Date': c.dateTimeUtms ? new Date(c.dateTimeUtms).toISOString().split('T')[0] : '',
       'Time': c.dateTimeUtms ? new Date(c.dateTimeUtms).toLocaleTimeString() : '',
       'Shift': c.shift === 1 ? 'Morning (बिहान)' : 'Evening (बेलुका)',

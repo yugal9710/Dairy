@@ -20,7 +20,7 @@ let clientProcess = null;
 
 function startBackend() {
   if (isShuttingDown) return;
-  console.log('[1/2] Starting Backend Server (Port 5000)...');
+  console.log('[1/2] Starting Backend Server (Port 5001)...');
   serverProcess = spawn(nodeCmd, ['server.js'], {
     cwd: path.join(__dirname, 'server'),
     stdio: 'inherit',
@@ -37,7 +37,7 @@ function startBackend() {
 
 function startFrontend() {
   if (isShuttingDown) return;
-  console.log('[2/2] Starting Frontend Web Application (Port 3000)...');
+  console.log('[2/2] Starting Frontend Web Application (Port 3001)...');
   clientProcess = spawn(npmCmd, ['run', 'dev'], {
     cwd: path.join(__dirname, 'client'),
     stdio: 'inherit',

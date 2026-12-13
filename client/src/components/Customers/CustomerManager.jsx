@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { formatNepaliCurrency } from '../../utils/nepaliDate';
 import { useLanguage } from '../../context/LanguageContext';
+import { sanitizePhoneInput, MAX_PHONE_DIGITS } from '../../utils/numberInput';
 import { FarmerProfileView } from '../Common/FarmerProfileModal';
 import NepalAddressFields, {
   EMPTY_NEPAL_LOCATION,
@@ -420,13 +421,17 @@ export default function CustomerManager({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">{t('phone')}</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    {t('phone')} <span className="text-[10px] font-semibold text-slate-400">({lang === 'en' ? 'Max 10 digits' : 'अधिकतम १० अंक'})</span>
+                  </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={MAX_PHONE_DIGITS}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => setPhone(sanitizePhoneInput(e.target.value))}
                     placeholder="98XXXXXXXX"
-                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none font-mono"
                   />
                 </div>
                 <div>
@@ -466,6 +471,19 @@ export default function CustomerManager({
                     className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white rounded-xl outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  {lang === 'en' ? 'Remarks (Optional)' : 'कैफियत (ऐच्छिक)'}
+                </label>
+                <input
+                  type="text"
+                  value={remarks}
+                  onChange={(e) => setRemarks(e.target.value)}
+                  placeholder={lang === 'en' ? 'e.g. Daily milk supplier' : 'उदा: नियमित दूध आपूर्तिकर्ता'}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 dark:text-white rounded-xl outline-none"
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2 border-t">

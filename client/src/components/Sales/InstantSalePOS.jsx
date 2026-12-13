@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { formatNepaliCurrency } from '../../utils/nepaliDate';
 import { useLanguage } from '../../context/LanguageContext';
-import { preventNegativeKey, nonNegativeValue } from '../../utils/numberInput';
+import { preventNegativeKey, nonNegativeValue, sanitizePhoneInput, MAX_PHONE_DIGITS } from '../../utils/numberInput';
 import {
   openWhatsAppBill,
   maybeAutoSendWhatsApp,
@@ -33,6 +33,7 @@ import NepalAddressFields, {
   EMPTY_NEPAL_LOCATION,
   getNextCustomerCode
 } from '../Common/NepalAddressFields';
+import DateTimeReviewPicker from '../Common/DateTimeReviewPicker';
 
 export default function InstantSalePOS({
   products = [],
@@ -638,11 +639,12 @@ export default function InstantSalePOS({
                 </div>
 
                 <div className="sm:col-span-5">
-                  <input
-                    type="datetime-local"
+                  <DateTimeReviewPicker
                     value={saleDateTime}
                     onChange={(e) => setSaleDateTime(e.target.value)}
-                    className="w-full px-2 py-1.5 text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-sky-500 outline-none font-mono"
+                    lang={lang}
+                    label={lang === 'en' ? 'Sale Date & Time' : 'बिक्री मिति र समय'}
+                    className="w-full px-2 py-1.5 text-[11px] border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 dark:text-white rounded-xl focus:ring-2 focus:ring-sky-500 outline-none font-mono cursor-pointer"
                   />
                 </div>
               </div>
@@ -1123,14 +1125,16 @@ export default function InstantSalePOS({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  {lang === 'en' ? 'Phone Number' : 'सम्पर्क फोन'}
+                  {lang === 'en' ? 'Phone Number (Max 10 digits)' : 'सम्पर्क फोन (अधिकतम १० अंक)'}
                 </label>
                 <input
                   type="tel"
+                  inputMode="numeric"
+                  maxLength={MAX_PHONE_DIGITS}
                   placeholder="98XXXXXXXX"
                   value={newCustPhone}
-                  onChange={(e) => setNewCustPhone(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-sky-500 outline-none"
+                  onChange={(e) => setNewCustPhone(sanitizePhoneInput(e.target.value))}
+                  className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-sky-500 outline-none font-mono"
                 />
               </div>
 

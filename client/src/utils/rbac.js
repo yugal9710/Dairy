@@ -223,6 +223,88 @@ export function getModuleLabel(module, lang = 'ne') {
   return lang === 'en' ? (module.labelEn || module.label) : (module.labelNe || module.label);
 }
 
+export const ROLE_METADATA = {
+  User: {
+    id: 'User',
+    labelEn: 'Counter Staff',
+    labelNe: 'काउन्टर कर्मचारी',
+    badgeClass: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    canAssignRoles: false,
+    userEndAssignable: true,
+    canAssignEn: 'Cannot assign roles',
+    canAssignNe: 'भूमिका तोक्न नमिल्ने',
+    summaryEn: 'Daily counter operations: Milk intake, POS sales, orders & farmer lookup',
+    summaryNe: 'दैनिक काउन्टर कार्य: दूध संकलन, POS बिक्री, अर्डर तथा कृषक विवरण',
+    permissionsEn: [
+      'Dashboard Overview',
+      'Milk Collection Entry',
+      'Instant Sale / POS',
+      'Orders & Deliveries',
+      'Accounts Directory (Read/Add)'
+    ],
+    permissionsNe: [
+      'ड्यासबोर्ड अवलोकन',
+      'दूध संकलन प्रविष्टि',
+      'खुद्रा बिक्री / POS',
+      'अर्डर तथा डेलिभरी',
+      'खाता सूची'
+    ]
+  },
+  Admin: {
+    id: 'Admin',
+    labelEn: 'Dairy Manager',
+    labelNe: 'डेरी व्यवस्थापक',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    canAssignRoles: true,
+    userEndAssignable: true,
+    canAssignEn: 'Can assign Dairy Manager & Counter Staff roles',
+    canAssignNe: 'डेरी व्यवस्थापक र काउन्टर कर्मचारी भूमिका तोक्न सक्ने',
+    summaryEn: 'Full cooperative management: Pricing, payouts, inventory, finance, reports & role assignment',
+    summaryNe: 'पूर्ण सहकारी व्यवस्थापन: दर, भुक्तानी, मौज्दात, वित्त, प्रतिवेदन र भूमिका व्यवस्थापन',
+    permissionsEn: [
+      'All Counter Staff Features',
+      'FAT & SNF Pricing & Farmer Payments',
+      'Inventory, Production & Procurement',
+      'Finance, Reports & Audit Logs',
+      'System Settings & Assign Staff Roles'
+    ],
+    permissionsNe: [
+      'सबै काउन्टर कर्मचारी सुविधाहरू',
+      'फ्याट/एसएनएफ दर र कृषक भुक्तानी',
+      'मौज्दात, प्रशोधन र खरिद',
+      'वित्त, प्रतिवेदन र कार्य सम्पादन लग',
+      'प्रणाली सेटिङ र कर्मचारी भूमिका तोक्ने'
+    ]
+  },
+  SuperAdmin: {
+    id: 'SuperAdmin',
+    labelEn: 'Software Administrator',
+    labelNe: 'सफ्टवेयर प्रशासक',
+    badgeClass: 'bg-slate-200 text-slate-700 border-slate-300',
+    canAssignRoles: true,
+    userEndAssignable: false,
+    canAssignEn: 'Platform Owner / Developer Console Only',
+    canAssignNe: 'प्लेटफर्म डेभलपर कन्सोल मात्र',
+    summaryEn: 'Platform-wide SaaS administration (cannot be assigned from dairy user portal)',
+    summaryNe: 'प्लेटफर्म-स्तरीय प्रशासन (डेरी प्रयोगकर्ता पोर्टलबाट तोक्न मिल्दैन)',
+    permissionsEn: ['Managed via Developer Console'],
+    permissionsNe: ['डेभलपर कन्सोलबाट मात्र व्यवस्थित']
+  }
+};
+
+export const TENANT_USER_ROLES = [ROLE_METADATA.User, ROLE_METADATA.Admin];
+
+export function getPrimaryUserRoleKey(roles) {
+  const list = Array.isArray(roles) ? roles : (roles ? [roles] : ['User']);
+  if (list.includes('SuperAdmin')) return 'SuperAdmin';
+  if (list.includes('Admin')) return 'Admin';
+  return 'User';
+}
+
+export function getRoleMetadata(roles) {
+  return ROLE_METADATA[getPrimaryUserRoleKey(roles)] || ROLE_METADATA.User;
+}
+
 export function isTabAllowed(tabId, userRoles = ['User'], activeTenant = null, currentUser = null) {
   if (tabId === 'platform') {
     if (currentUser) {

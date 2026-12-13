@@ -12,6 +12,10 @@ client/dist/
 
 # Backups
 server/data_backup_*
+server/data/**/*.bak
+server/data/**/*.tmp
+*.bak
+*.tmp
 scratch/
 
 # Logs & OS artifacts

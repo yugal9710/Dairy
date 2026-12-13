@@ -54,5 +54,19 @@
   "expenses": [],
   "customerPayments": [],
   "cashBankLedgers": [],
-  "auditLogs": []
+  "auditLogs": [],
+  "branches": [
+    {
+      "id": 1,
+      "code": "BR-01",
+      "name": "Main Collection Center",
+      "nameInNepali": "मुख्य संकलन केन्द्र",
+      "address": "Kathmandu, Nepal",
+      "phone": "9841000000",
+      "inCharge": "Amresh Raut",
+      "isDefault": true,
+      "isActive": true,
+      "createdAtUtms": 1795859860559
+    }
+  ]
 }

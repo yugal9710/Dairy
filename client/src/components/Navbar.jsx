@@ -21,7 +21,7 @@ import {
 import { getTodayBS } from '../utils/nepaliDate';
 import { getDerivedUsername } from '../utils/fetchAuth';
 import { useLanguage } from '../context/LanguageContext';
-import { isOwnerUser } from '../utils/rbac';
+import { isOwnerUser, getRoleMetadata } from '../utils/rbac';
 import ThemeSwitcher from './Common/ThemeSwitcher';
 
 export default function Navbar({
@@ -159,7 +159,10 @@ export default function Navbar({
                     {lang === 'en' ? 'Select Cooperative / Dairy' : 'सहकारी / डेरी संस्था छनौट'}
                   </div>
                   <div className="max-h-64 overflow-y-auto space-y-1">
-                    {availableTenants.map(tItem => (
+                    {(isOwnerUser(currentUser, activeTenant)
+                      ? availableTenants
+                      : availableTenants.filter(t => Number(t.id) === Number(currentUser?.tenantId || activeTenant?.id))
+                    ).map(tItem => (
                       <button
                         key={tItem.id}
                         onClick={() => {
@@ -268,7 +271,9 @@ export default function Navbar({
                           {currentUser?.name || 'Staff User'}
                         </span>
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
-                          {currentUser?.roles ? currentUser.roles[0] : 'Staff'}
+                          {lang === 'en'
+                            ? getRoleMetadata(currentUser?.roles).labelEn
+                            : getRoleMetadata(currentUser?.roles).labelNe}
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate mt-0.5">

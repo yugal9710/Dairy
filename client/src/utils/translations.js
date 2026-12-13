@@ -309,6 +309,7 @@ export const translations = {
     settingsSubtitle: 'मापन एकाइहरू, प्रयोगकर्ता व्यवस्थापन तथा डेरी सहकारी सदस्यता नवीकरण',
     tabUnits: 'मापन एकाइहरू',
     tabUsers: 'प्रयोगकर्ता खाता',
+    tabBranches: 'शाखा तथा संकलन केन्द्र',
     tabTenant: 'सहकारी तथा सदस्यता'
   },
 
@@ -622,6 +623,7 @@ export const translations = {
     settingsSubtitle: 'Units of measure, user permissions and cooperative subscription renewal',
     tabUnits: 'Units of Measure',
     tabUsers: 'Users & Roles',
+    tabBranches: 'Branches & Centers',
     tabTenant: 'Tenant & Subscription'
   }
 };
