@@ -10,3 +10,11 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # IMPORTANT FOR PRODUCTION DATA PERSISTENCE (Render Free tier has an ephemeral disk):
+      # Option 1 (Works on Free plan): Set DATABASE_URL in Render Environment Variables to a PostgreSQL URL
+      #   (e.g. Render Postgres, Neon, or Supabase) so new cooperatives & data persist across restarts.
+      # Option 2 (Paid plan): Attach a Render Persistent Disk at /var/data and set DATA_DIR=/var/data.
+      # - key: DATABASE_URL
+      #   sync: false
+      # - key: DATA_DIR
+      #   value: /var/data

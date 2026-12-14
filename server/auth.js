@@ -1,5 +1,11 @@
 import crypto from 'crypto';
 
+const AUTH_SECRET = process.env.AUTH_SECRET || 'dairy_erp_session_hmac_secret_2026';
+const DEFAULT_SESSION_TTL_MS = Math.max(
+  60 * 1000,
+  Number(process.env.SESSION_TTL_MS) || 12 * 60 * 60 * 1000
+);
+
 // Password hashing helper (PBKDF2 SHA-256)
 export function hashPassword(password) {
   const salt = 'dairy_nepal_salt_2026';
@@ -13,25 +19,64 @@ export function verifyPassword(password, hash) {
   return hashPassword(password) === hash;
 }
 
-export function generateToken(user, tenantId) {
+function signPayload(encodedPayload) {
+  return crypto
+    .createHmac('sha256', AUTH_SECRET)
+    .update(encodedPayload)
+    .digest('base64url');
+}
+
+export function generateToken(user, tenantId, options = {}) {
   const derivedUsername = user.username || (user.email ? String(user.email).split('@')[0].trim().toLowerCase() : String(user.name || 'user').toLowerCase());
+  const now = Date.now();
+  const ttlMs = Number(options.ttlMs) > 0 ? Number(options.ttlMs) : DEFAULT_SESSION_TTL_MS;
   const payload = {
     userId: user.id,
     username: derivedUsername,
-    email: user.email,
+    email: user.email || '',
     name: user.name,
     roles: user.roles || [user.role || 'User'],
     tenantId: tenantId,
-    timestamp: Date.now()
+    timestamp: now,
+    iat: now,
+    exp: now + ttlMs
   };
-  return Buffer.from(JSON.stringify(payload)).toString('base64');
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const signature = signPayload(encoded);
+  return `${encoded}.${signature}`;
 }
 
 export function parseToken(token) {
-  if (!token) return null;
+  if (!token || typeof token !== 'string') return null;
   try {
-    const json = Buffer.from(token, 'base64').toString('utf8');
-    return JSON.parse(json);
+    const trimmed = token.trim();
+    if (!trimmed) return null;
+
+    if (trimmed.includes('.')) {
+      const parts = trimmed.split('.');
+      if (parts.length !== 2) return null;
+      const [encoded, providedSig] = parts;
+      const expectedSig = signPayload(encoded);
+      const a = Buffer.from(providedSig, 'utf8');
+      const b = Buffer.from(expectedSig, 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return null;
+      }
+      const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+      if (payload?.exp && Date.now() > Number(payload.exp)) {
+        return { expired: true, payload };
+      }
+      return payload;
+    }
+
+    // Backward-compatible legacy base64 token parsing (if unexpired)
+    const json = Buffer.from(trimmed, 'base64').toString('utf8');
+    const payload = JSON.parse(json);
+    if (!payload || !payload.userId) return null;
+    if (payload.exp && Date.now() > Number(payload.exp)) {
+      return { expired: true, payload };
+    }
+    return payload;
   } catch (err) {
     return null;
   }
@@ -41,18 +86,50 @@ export function parseToken(token) {
 export function authenticate(req, res, next) {
   const authHeader = req.headers.authorization;
   const token = authHeader && authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7)
-    : req.headers['x-auth-token'] || req.query.token;
+    ? authHeader.slice(7).trim()
+    : (req.headers['x-auth-token'] || req.query.token || '').toString().trim();
+
+  req.user = null;
+  req.authError = null;
 
   if (!token) {
-    req.user = null;
     return next();
   }
 
-  const session = parseToken(token);
-  if (session) {
-    req.user = session;
+  const parsed = parseToken(token);
+  if (!parsed) {
+    req.authError = 'INVALID_TOKEN';
+    if (
+      (req.path.startsWith('/api/') || req.path === '/user' || req.path.startsWith('/user/')) &&
+      !req.path.startsWith('/api/auth/login') &&
+      !req.path.startsWith('/api/auth/logout') &&
+      !req.path.startsWith('/api/health')
+    ) {
+      return res.status(401).json({
+        error: 'SESSION_INVALID',
+        message: 'Invalid session token. Please sign in again.'
+      });
+    }
+    return next();
   }
+
+  if (parsed.expired) {
+    req.authError = 'SESSION_EXPIRED';
+    if (
+      (req.path.startsWith('/api/') || req.path === '/user' || req.path.startsWith('/user/')) &&
+      !req.path.startsWith('/api/auth/login') &&
+      !req.path.startsWith('/api/auth/logout') &&
+      !req.path.startsWith('/api/health')
+    ) {
+      return res.status(401).json({
+        error: 'SESSION_EXPIRED',
+        message: 'Your session has expired. Please sign in again.'
+      });
+    }
+    return next();
+  }
+
+  req.user = parsed;
   next();
 }
 

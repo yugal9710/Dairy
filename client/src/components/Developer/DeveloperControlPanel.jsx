@@ -52,7 +52,7 @@ const DAIRY_PLAN_MODULES = [
   { key: 'auditTrail', label: 'Immutable User Activity Audit Trail' }
 ];
 
-export default function DeveloperControlPanel({ authToken, onTenantUpdated, onSwitchTenant }) {
+export default function DeveloperControlPanel({ authToken, currentUser, onTenantUpdated, onSwitchTenant }) {
   const { lang } = useLanguage();
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'tenants' | 'domains' | 'plans' | 'renewals' | 'audit'
   const [overview, setOverview] = useState(null);
@@ -230,7 +230,7 @@ export default function DeveloperControlPanel({ authToken, onTenantUpdated, onSw
   const headers = {
     'Content-Type': 'application/json',
     'x-tenant-id': '1',
-    'x-username': 'sfacl.admin',
+    ...(currentUser?.username ? { 'x-username': encodeURIComponent(currentUser.username) } : {}),
     ...(authToken ? { 'Authorization': `Bearer ${authToken}` } : {})
   };
 
@@ -354,8 +354,7 @@ export default function DeveloperControlPanel({ authToken, onTenantUpdated, onSw
         method: 'POST',
         headers: {
           ...headers,
-          'x-tenant-id': '1',
-          'x-username': 'sfacl.admin'
+          'x-tenant-id': '1'
         },
         body: JSON.stringify(payload),
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
@@ -831,6 +830,21 @@ export default function DeveloperControlPanel({ authToken, onTenantUpdated, onSw
           </button>
         </div>
       </div>
+
+      {/* Ephemeral storage warning when hosted without DATABASE_URL / DATA_DIR */}
+      {overview?.systemHealth?.storage && !overview.systemHealth.storage.durable && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/70 rounded-2xl p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5 shadow-2xs">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">
+              {lang === 'en' ? 'Ephemeral Server Storage Warning:' : 'अस्थायी सर्भर भण्डारण चेतावनी:'}
+            </span>{' '}
+            <span>
+              {overview.systemHealth.storage.warning}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Navigation Sub-Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-bold overflow-x-auto">

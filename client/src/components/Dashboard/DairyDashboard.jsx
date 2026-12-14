@@ -29,19 +29,22 @@ export default function DairyDashboard({
   const { lang, t } = useLanguage();
   const pL = analytics?.profitLoss || {};
   const lowStockCount = inventorySummary.filter(i => i.isLowStock).length;
+  const isAndroidApk = typeof window !== 'undefined' && Boolean(window.AndroidBridge);
 
   return (
     <div className="space-y-6">
       {/* Top Welcome & Quick Actions Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-4 lg:p-6 rounded-2xl border border-slate-200 shadow-2xs">
-        <div>
-          <h2 className="text-xl font-black text-slate-800 leading-tight">
-            {t('dashboardTitle')}
-          </h2>
-          <p className="text-xs text-slate-500 mt-1">
-            {t('dashboardSubtitle')}
-          </p>
-        </div>
+        {!isAndroidApk && (
+          <div data-apk-hide="dashboard-header">
+            <h2 className="text-xl font-black text-slate-800 leading-tight">
+              {t('dashboardTitle')}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {t('dashboardSubtitle')}
+            </p>
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2">
           <button

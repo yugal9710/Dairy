@@ -1,23 +1,72 @@
+const SESSION_AUTH_KEYS = [
+  'dairy_user',
+  'dairy_token',
+  'dairy_active_tenant',
+  'dairy_active_tab',
+  'dairy_milk_collection_date_lock',
+  'dairy_reset_datetime_on_next_login'
+];
+
 let authContext = {
   user: null,
   token: '',
   tenantId: 1
 };
 
-function readInitialAuthFromStorage() {
+export function clearLegacyLocalAuthStorage() {
   if (typeof window === 'undefined') return;
   try {
-    const rawUser = window.localStorage.getItem('dairy_user');
-    const rawToken = window.localStorage.getItem('dairy_token') || '';
-    const rawTenant = window.localStorage.getItem('dairy_active_tenant');
+    for (const key of SESSION_AUTH_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch (_) {}
+}
+
+export function clearAuthSession({ markDateReset = true } = {}) {
+  authContext = {
+    user: null,
+    token: '',
+    tenantId: 1
+  };
+  if (typeof window === 'undefined') return;
+  clearLegacyLocalAuthStorage();
+  try {
+    window.sessionStorage.removeItem('dairy_user');
+    window.sessionStorage.removeItem('dairy_token');
+    window.sessionStorage.removeItem('dairy_active_tenant');
+    window.sessionStorage.removeItem('dairy_active_tab');
+    window.sessionStorage.removeItem('dairy_milk_collection_date_lock');
+    if (markDateReset) {
+      window.sessionStorage.setItem('dairy_reset_datetime_on_next_login', 'true');
+    } else {
+      window.sessionStorage.removeItem('dairy_reset_datetime_on_next_login');
+    }
+  } catch (_) {}
+}
+
+function readInitialAuthFromStorage() {
+  if (typeof window === 'undefined') return;
+  // Never restore previous session credentials persisted in localStorage across app restarts
+  clearLegacyLocalAuthStorage();
+  try {
+    const rawUser = window.sessionStorage.getItem('dairy_user');
+    const rawToken = window.sessionStorage.getItem('dairy_token') || '';
+    const rawTenant = window.sessionStorage.getItem('dairy_active_tenant');
     const parsedUser = rawUser ? JSON.parse(rawUser) : null;
     const parsedTenant = rawTenant ? JSON.parse(rawTenant) : null;
-    if (parsedUser) authContext.user = parsedUser;
-    if (rawToken) authContext.token = rawToken;
-    if (parsedTenant?.id) {
+    if (parsedUser && rawToken) {
+      authContext.user = parsedUser;
+      authContext.token = rawToken;
+    } else {
+      authContext.user = null;
+      authContext.token = '';
+    }
+    if (parsedTenant?.id && parsedUser) {
       authContext.tenantId = Number(parsedTenant.id) || 1;
     } else if (parsedUser?.tenantId) {
       authContext.tenantId = Number(parsedUser.tenantId) || 1;
+    } else {
+      authContext.tenantId = 1;
     }
   } catch (_) {}
 }
@@ -45,7 +94,9 @@ export function syncFetchAuthContext({ user, token, tenantId } = {}) {
 }
 
 export function installAuthFetchInterceptor() {
-  if (typeof window === 'undefined' || window.__dairyAuthFetchInstalled) return;
+  if (typeof window === 'undefined') return;
+  readInitialAuthFromStorage();
+  if (window.__dairyAuthFetchInstalled) return;
   window.__dairyAuthFetchInstalled = true;
 
   const originalFetch = window.fetch.bind(window);
@@ -94,16 +145,14 @@ export function installAuthFetchInterceptor() {
     }
 
     const handleResponse = (res) => {
-      if (res && res.status === 401 && !rawUrl.includes('/api/auth/login')) {
-        // Session expired or unauthorized: reset session and date/time locks
-        try {
-          window.localStorage.removeItem('dairy_token');
-          window.localStorage.removeItem('dairy_user');
-          window.localStorage.removeItem('dairy_milk_collection_date_lock');
-          window.localStorage.setItem('dairy_reset_datetime_on_next_login', 'true');
-        } catch (_) {}
-        authContext.token = '';
-        authContext.user = null;
+      if (
+        res &&
+        res.status === 401 &&
+        !rawUrl.includes('/api/auth/login') &&
+        !rawUrl.includes('/api/auth/logout')
+      ) {
+        // Session expired or unauthorized: clear session storage and return to sign-in
+        clearAuthSession({ markDateReset: true });
         window.dispatchEvent(new CustomEvent('dairy:session_expired'));
         window.dispatchEvent(new CustomEvent('dairy:reset_collection_datetime'));
       }

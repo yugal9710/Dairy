@@ -311,27 +311,31 @@ export default function FarmerPaymentManager({
       });
   }, [collections, filterFarmerIdForDeliveries, deliverySearch, farmers]);
 
+  const isAndroidApk = typeof window !== 'undefined' && Boolean(window.AndroidBridge);
+
   return (
     <div className="space-y-6">
       {/* 1. Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 p-4 lg:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-              <Receipt className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg sm:text-xl font-black text-slate-800 dark:text-slate-100 leading-tight">
-                {lang === 'en' ? 'Farmer Milk Payments & Settlements' : 'कृषक दूध भुक्तानी तथा हिसाब मिलान'}
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {lang === 'en'
-                  ? 'Record milk deliveries, track amounts owed, disburse farmer payments, and monitor remaining balances.'
-                  : 'दूध दाखिला रेकर्ड, बाँकी बक्यौता हिसाब, कृषक भुक्तानी भुक्तान तथा ब्यालेन्स अनुगमन'}
-              </p>
+        {!isAndroidApk && (
+          <div data-apk-hide="farmer-payments-header">
+            <div className="flex items-center gap-2.5">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <Receipt className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-lg sm:text-xl font-black text-slate-800 dark:text-slate-100 leading-tight">
+                  {lang === 'en' ? 'Farmer Milk Payments & Settlements' : 'कृषक दूध भुक्तानी तथा हिसाब मिलान'}
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {lang === 'en'
+                    ? 'Record milk deliveries, track amounts owed, disburse farmer payments, and monitor remaining balances.'
+                    : 'दूध दाखिला रेकर्ड, बाँकी बक्यौता हिसाब, कृषक भुक्तानी भुक्तान तथा ब्यालेन्स अनुगमन'}
+                </p>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="flex items-center gap-2 flex-wrap justify-end">
           <button

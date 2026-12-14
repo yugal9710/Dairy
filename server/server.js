@@ -329,39 +329,89 @@ app.get('/user/local-login', (req, res) => {
   res.json(session);
 });
 
-// GET /user (Current authenticated user info)
-app.get('/user', (req, res) => {
-  const tid = resolveTenantId(req);
-  const tenant = multiTenantDb.platform.tenants.find(t => t.id === tid) || multiTenantDb.platform.tenants[0];
-
-  if (req.user) {
-    return res.json({
-      isAuthenticated: true,
-      id: req.user.userId,
-      username: deriveUserHandle(req.user.username, req.user.email, req.user.name),
-      name: req.user.name,
-      email: req.user.email,
-      roles: req.user.roles || ['User'],
-      tenantId: tenant.id,
-      tenantName: tenant.name,
-      organizationName: tenant.organizationName,
-      subscriptionExpirationDateTime: tenant.expirationDateTimeUtms
+// GET /api/auth/session (Verify active session & return canonical authenticated user without switching accounts)
+app.get('/api/auth/session', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({
+      error: req.authError || 'UNAUTHORIZED',
+      message: req.authError === 'SESSION_EXPIRED'
+        ? 'Your session has expired. Please sign in again.'
+        : 'Authentication required'
     });
   }
 
-  // Default guest/operator session if not logged in
-  const defaultUser = multiTenantDb.platform.users[0];
-  res.json({
+  const canonicalUser = (multiTenantDb.platform.users || []).find(
+    u => Number(u.id) === Number(req.user.userId) && !u.isDeleted && u.isActive !== false
+  );
+  if (!canonicalUser) {
+    return res.status(401).json({
+      error: 'SESSION_INVALID',
+      message: 'User session is no longer valid. Please sign in again.'
+    });
+  }
+
+  const homeTenant = (multiTenantDb.platform.tenants || []).find(
+    t => Number(t.id) === Number(canonicalUser.tenantId) && !t.isDeleted
+  );
+  if (!homeTenant) {
+    return res.status(401).json({
+      error: 'TENANT_NOT_FOUND',
+      message: 'Cooperative workspace no longer exists. Please sign in again.'
+    });
+  }
+
+  const resolvedUsername = deriveUserHandle(canonicalUser.username, canonicalUser.email, canonicalUser.name);
+  return res.json({
+    authenticated: true,
+    expiresAt: req.user.exp || null,
+    user: {
+      id: canonicalUser.id,
+      username: resolvedUsername,
+      email: canonicalUser.email || '',
+      name: canonicalUser.name,
+      roles: canonicalUser.roles || ['User'],
+      tenantId: homeTenant.id,
+      tenantName: homeTenant.name,
+      organizationName: homeTenant.organizationName
+    },
+    homeTenant
+  });
+});
+
+// GET /user (Current authenticated user info)
+app.get('/user', (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({
+      error: req.authError || 'UNAUTHORIZED',
+      message: 'Authentication required'
+    });
+  }
+
+  const canonicalUser = (multiTenantDb.platform.users || []).find(
+    u => Number(u.id) === Number(req.user.userId) && !u.isDeleted && u.isActive !== false
+  );
+  if (!canonicalUser) {
+    return res.status(401).json({
+      error: 'SESSION_INVALID',
+      message: 'User account not found or inactive.'
+    });
+  }
+
+  const homeTenant = (multiTenantDb.platform.tenants || []).find(
+    t => Number(t.id) === Number(canonicalUser.tenantId) && !t.isDeleted
+  ) || multiTenantDb.platform.tenants[0];
+
+  return res.json({
     isAuthenticated: true,
-    id: defaultUser.id,
-    username: deriveUserHandle(defaultUser.username, defaultUser.email, defaultUser.name),
-    name: defaultUser.name,
-    email: defaultUser.email,
-    roles: defaultUser.roles,
-    tenantId: tenant.id,
-    tenantName: tenant.name,
-    organizationName: tenant.organizationName,
-    subscriptionExpirationDateTime: tenant.expirationDateTimeUtms
+    id: canonicalUser.id,
+    username: deriveUserHandle(canonicalUser.username, canonicalUser.email, canonicalUser.name),
+    name: canonicalUser.name,
+    email: canonicalUser.email || '',
+    roles: canonicalUser.roles || ['User'],
+    tenantId: homeTenant.id,
+    tenantName: homeTenant.name,
+    organizationName: homeTenant.organizationName,
+    subscriptionExpirationDateTime: homeTenant.expirationDateTimeUtms
   });
 });
 
@@ -2747,12 +2797,26 @@ app.get('/api/Reports/profit-loss', (req, res) => {
 // PLATFORM & DEVELOPER CONTROL PANEL APIS (SUPERADMIN / PLATFORM OWNER ONLY)
 // ============================================================================
 
-// Middleware: Developer Console is strictly reserved for Platform Owner (Tenant 1: साना किसान कृषि सहकारी सस्था लि.)
+// Middleware: Developer Console is strictly reserved for Platform Owner (Tenant 1)
 app.use('/api/platform', (req, res, next) => {
+  if (req.user) {
+    const roles = Array.isArray(req.user.roles) ? req.user.roles : [req.user.role || 'User'];
+    const tokenUsername = deriveUserHandle(req.user.username, req.user.email, req.user.name);
+    const hasDevPriv = roles.includes('SuperAdmin') || roles.includes('Developer');
+    const isAuthenticatedOwner = hasDevPriv && (Number(req.user.tenantId) === 1 || ['admin', 'sfacl.admin', 'developer'].includes(tokenUsername));
+    if (!isAuthenticatedOwner) {
+      return res.status(403).json({
+        error: 'Forbidden',
+        message: 'Developer Console is strictly reserved for the Platform Owner (Tenant 1)'
+      });
+    }
+    return next();
+  }
+
   const tidHeader = req.headers['x-tenant-id'];
   const tenantId = tidHeader !== undefined && !isNaN(Number(tidHeader)) ? Number(tidHeader) : 1;
   const username = decodeURIComponent(req.headers['x-username'] || '').toLowerCase();
-  
+
   const isOwnerUser = ['admin', 'sfacl.admin', 'developer'].includes(username);
   if (tenantId !== 1 && !isOwnerUser) {
     return res.status(403).json({
@@ -2774,7 +2838,7 @@ app.get('/api/platform/tenants', (req, res) => {
 });
 
 // Create New Cooperative Wizard
-app.post('/api/platform/tenants', (req, res) => {
+app.post('/api/platform/tenants', async (req, res) => {
   try {
     const created = multiTenantDb.createTenant(req.body);
     recordActivity(req, {
@@ -2785,6 +2849,7 @@ app.post('/api/platform/tenants', (req, res) => {
       details: `Created new cooperative "${created.tenant.organizationName}" (${created.tenant.name}) with plan ${created.tenant.planId}`,
       referenceId: `#${created.tenant.id}`
     });
+    await multiTenantDb.waitForPersistence();
     res.status(201).json(created);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -2792,7 +2857,7 @@ app.post('/api/platform/tenants', (req, res) => {
 });
 
 // Edit Tenant Details
-app.put('/api/platform/tenants/:id', (req, res) => {
+app.put('/api/platform/tenants/:id', async (req, res) => {
   try {
     const updated = multiTenantDb.updateTenant(req.params.id, req.body);
     if (!updated) return res.status(404).json({ error: 'Tenant not found' });
@@ -2804,6 +2869,7 @@ app.put('/api/platform/tenants/:id', (req, res) => {
       details: `Updated cooperative profile #${req.params.id} (${updated.organizationName})`,
       referenceId: `#${req.params.id}`
     });
+    await multiTenantDb.waitForPersistence();
     res.json({ success: true, tenant: updated, ...updated });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -2811,7 +2877,7 @@ app.put('/api/platform/tenants/:id', (req, res) => {
 });
 
 // Update Tenant Status (Active / Suspended / Offboarding)
-app.put('/api/platform/tenants/:id/status', (req, res) => {
+app.put('/api/platform/tenants/:id/status', async (req, res) => {
   const { status } = req.body;
   const updated = multiTenantDb.updateTenantStatus(req.params.id, status);
   if (!updated) return res.status(404).json({ error: 'Tenant not found' });
@@ -2823,11 +2889,12 @@ app.put('/api/platform/tenants/:id/status', (req, res) => {
     details: `Changed cooperative status to ${status} for #${req.params.id}`,
     referenceId: `#${req.params.id}`
   });
+  await multiTenantDb.waitForPersistence();
   res.json(updated);
 });
 
 // Delete Tenant
-app.delete('/api/platform/tenants/:id', (req, res) => {
+app.delete('/api/platform/tenants/:id', async (req, res) => {
   try {
     const success = multiTenantDb.deleteTenant(req.params.id);
     if (!success) return res.status(404).json({ error: 'Tenant not found' });
@@ -2839,6 +2906,7 @@ app.delete('/api/platform/tenants/:id', (req, res) => {
       details: `Deleted cooperative tenant #${req.params.id}`,
       referenceId: `#${req.params.id}`
     });
+    await multiTenantDb.waitForPersistence();
     res.json({ success: true });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -3204,7 +3272,7 @@ app.get('/api/Tenant/:tenantId', (req, res) => {
 });
 
 // POST /api/Tenant
-app.post('/api/Tenant', (req, res) => {
+app.post('/api/Tenant', async (req, res) => {
   let validatedPhone = '';
   try {
     validatedPhone = normalizeAndValidatePhone(req.body.phone);
@@ -3212,9 +3280,13 @@ app.post('/api/Tenant', (req, res) => {
     return res.status(400).json({ error: err.message });
   }
 
+  const nextId = (multiTenantDb.platform.tenants || []).length > 0
+    ? Math.max(...multiTenantDb.platform.tenants.map(t => Number(t.id) || 0)) + 1
+    : 1;
+
   const newTenant = {
-    id: Date.now(),
-    name: req.body.name || `dairy_${Date.now()}`,
+    id: nextId,
+    name: req.body.name || `dairy_${nextId}`,
     host: req.body.host || '',
     organizationName: req.body.organizationName || 'New Dairy Cooperative',
     address: req.body.address || '',
@@ -3227,6 +3299,7 @@ app.post('/api/Tenant', (req, res) => {
 
   multiTenantDb.platform.tenants.push(newTenant);
   multiTenantDb.savePlatform();
+  multiTenantDb.getTenantData(newTenant.id);
   recordActivity(req, {
     action: 'CREATE_TENANT',
     category: 'System Configuration',
@@ -3235,6 +3308,7 @@ app.post('/api/Tenant', (req, res) => {
     details: `Created cooperative "${newTenant.organizationName}" (${newTenant.name})`,
     referenceId: `#${newTenant.id}`
   });
+  await multiTenantDb.waitForPersistence();
   res.status(201).json(newTenant);
 });
 
@@ -3596,7 +3670,12 @@ app.get('/api/Billing', (req, res) => {
 
 // Health check endpoint for Render / load balancers
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
+  res.json({
+    ok: true,
+    status: 'healthy',
+    timestamp: new Date().toISOString(),
+    storage: multiTenantDb.getStorageStatus()
+  });
 });
 
 // ============================================================================
@@ -3620,7 +3699,11 @@ if (clientDist) {
   });
 }
 
+// Initialize durable storage (PostgreSQL if DATABASE_URL set, else DATA_DIR/disk) before accepting requests
+await multiTenantDb.initStorage();
+
 // Start HTTP Server
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🥛 Dairy ERP 2.0 API Server running on http://0.0.0.0:${PORT}`);
+  const storage = multiTenantDb.getStorageStatus();
+  console.log(`🥛 Dairy ERP 2.0 API Server running on http://0.0.0.0:${PORT} [Storage: ${storage.mode}, Durable: ${storage.durable}]`);
 });

@@ -18,7 +18,12 @@ import SettingsManager from './components/Settings/SettingsManager';
 import AuditLogViewer from './components/Audit/AuditLogViewer';
 import DeveloperControlPanel from './components/Developer/DeveloperControlPanel';
 import { isTabAllowed, isOwnerUser } from './utils/rbac';
-import { syncFetchAuthContext, getDerivedUsername } from './utils/fetchAuth';
+import {
+  syncFetchAuthContext,
+  getDerivedUsername,
+  clearAuthSession,
+  clearLegacyLocalAuthStorage
+} from './utils/fetchAuth';
 
 import LoginModal from './components/Auth/LoginModal';
 import NepaliCalendarModal from './components/Common/NepaliCalendarModal';
@@ -40,9 +45,22 @@ const DEFAULT_FALLBACK_TENANT = {
   expirationDateTimeUtms: Date.now() + 365 * 24 * 3600 * 1000
 };
 
+function readSessionUserFromStorage() {
+  clearLegacyLocalAuthStorage();
+  try {
+    const rawToken = sessionStorage.getItem('dairy_token') || '';
+    const rawUser = sessionStorage.getItem('dairy_user');
+    if (!rawToken || !rawUser) return null;
+    const parsed = JSON.parse(rawUser);
+    return parsed && parsed.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function loadInitialActiveTenant(user) {
   try {
-    const rawSaved = localStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
+    const rawSaved = sessionStorage.getItem(ACTIVE_TENANT_STORAGE_KEY);
     const savedTenant = rawSaved ? JSON.parse(rawSaved) : null;
 
     if (user && !isOwnerUser(user, { id: user.tenantId })) {
@@ -83,29 +101,17 @@ function loadInitialActiveTenant(user) {
 function saveActiveTenantToStorage(tenantObj) {
   if (!tenantObj || !tenantObj.id) return;
   try {
-    localStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, JSON.stringify(tenantObj));
+    sessionStorage.setItem(ACTIVE_TENANT_STORAGE_KEY, JSON.stringify(tenantObj));
   } catch (_) {}
 }
 
 function DairyMainApp() {
   const { lang, t } = useLanguage();
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('dairy_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState(() => readSessionUserFromStorage());
 
   const [activeTenant, setActiveTenant] = useState(() => {
-    try {
-      const saved = localStorage.getItem('dairy_user');
-      const u = saved ? JSON.parse(saved) : null;
-      return loadInitialActiveTenant(u);
-    } catch {
-      return DEFAULT_FALLBACK_TENANT;
-    }
+    const u = readSessionUserFromStorage();
+    return loadInitialActiveTenant(u);
   });
 
   const applyActiveTenant = useCallback((nextTenant) => {
@@ -117,10 +123,9 @@ function DairyMainApp() {
   // Make Developer Console the PRIMARY landing page for the owner, while preserving tab across refreshes
   const [activeTab, setActiveTab] = useState(() => {
     try {
-      const savedUser = localStorage.getItem('dairy_user');
-      const u = savedUser ? JSON.parse(savedUser) : null;
+      const u = readSessionUserFromStorage();
       const initialTenant = loadInitialActiveTenant(u);
-      const savedTab = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+      const savedTab = sessionStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
       if (savedTab && u && isTabAllowed(savedTab, u.roles || ['User'], initialTenant, u)) {
         return savedTab;
       }
@@ -172,7 +177,7 @@ function DairyMainApp() {
   // Auth & Tenant State
   const [authToken, setAuthToken] = useState(() => {
     try {
-      return localStorage.getItem('dairy_token') || '';
+      return readSessionUserFromStorage() ? (sessionStorage.getItem('dairy_token') || '') : '';
     } catch {
       return '';
     }
@@ -221,6 +226,7 @@ function DairyMainApp() {
       };
 
       const [
+        sessionRes,
         tenantsRes,
         analyticsRes,
         cashBankRes,
@@ -241,6 +247,7 @@ function DairyMainApp() {
         configRes,
         auditRes
       ] = await Promise.all([
+        fetch('/api/auth/session', { headers: tenantHeaders }),
         fetch('/api/Tenant'),
         fetch('/api/Reports/dashboard', { headers: tenantHeaders }),
         fetch('/api/Finance/cash-bank-summary', { headers: tenantHeaders }),
@@ -261,6 +268,38 @@ function DairyMainApp() {
         fetch('/api/MilkFatAndSnfConfiguration', { headers: tenantHeaders }),
         fetch('/api/AuditLog?maxResultCount=500', { headers: tenantHeaders })
       ]);
+
+      if (sessionRes.status === 401) {
+        return;
+      }
+
+      if (sessionRes.ok) {
+        const sessionData = await sessionRes.json().catch(() => null);
+        const verifiedUser = sessionData?.user;
+        if (verifiedUser && verifiedUser.id) {
+          if (Number(verifiedUser.id) !== Number(currentUser.id)) {
+            clearAuthSession({ markDateReset: true });
+            setCurrentUser(null);
+            setAuthToken('');
+            return;
+          }
+          const mergedUser = {
+            ...currentUser,
+            ...verifiedUser,
+            username: getDerivedUsername(verifiedUser)
+          };
+          if (
+            mergedUser.name !== currentUser.name ||
+            mergedUser.username !== currentUser.username ||
+            mergedUser.email !== currentUser.email ||
+            Number(mergedUser.tenantId) !== Number(currentUser.tenantId) ||
+            JSON.stringify(mergedUser.roles) !== JSON.stringify(currentUser.roles)
+          ) {
+            setCurrentUser(mergedUser);
+            try { sessionStorage.setItem('dairy_user', JSON.stringify(mergedUser)); } catch (_) {}
+          }
+        }
+      }
 
       if (tenantsRes.ok) {
         const d = await tenantsRes.json();
@@ -373,33 +412,23 @@ function DairyMainApp() {
     if (!isTabAllowed(activeTab, roles, activeTenant, currentUser)) {
       setActiveTab(isOwnerUser(currentUser, activeTenant) ? 'platform' : 'dashboard');
     } else if (currentUser) {
-      try { localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab); } catch (_) {}
+      try { sessionStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTab); } catch (_) {}
     }
   }, [activeTab, currentUser, activeTenant]);
 
   // Handle Session Expiration: clear auth & date lock, prompt login
   useEffect(() => {
     const onSessionExpired = () => {
-      syncFetchAuthContext({
-        user: null,
-        token: '',
-        tenantId: activeTenant?.id || 1
-      });
+      clearAuthSession({ markDateReset: true });
       setCurrentUser(null);
       setAuthToken('');
-      try {
-        localStorage.removeItem('dairy_user');
-        localStorage.removeItem('dairy_token');
-        localStorage.removeItem('dairy_milk_collection_date_lock');
-        localStorage.setItem('dairy_reset_datetime_on_next_login', 'true');
-      } catch (_) {}
-      window.dispatchEvent(new CustomEvent('dairy:reset_collection_datetime'));
-      setLoginModalOpen(true);
+      setActiveTenant(DEFAULT_FALLBACK_TENANT);
+      setLoginModalOpen(false);
     };
 
     window.addEventListener('dairy:session_expired', onSessionExpired);
     return () => window.removeEventListener('dairy:session_expired', onSessionExpired);
-  }, [activeTenant?.id]);
+  }, []);
 
   const handleTenantUpdated = useCallback(async () => {
     await fetchData();
@@ -461,22 +490,23 @@ function DairyMainApp() {
     setCurrentUser(loggedUser);
     if (data.token) {
       setAuthToken(data.token);
-      try { localStorage.setItem('dairy_token', data.token); } catch (e) {}
+      try { sessionStorage.setItem('dairy_token', data.token); } catch (e) {}
     } else {
       setAuthToken('');
-      try { localStorage.removeItem('dairy_token'); } catch (e) {}
+      try { sessionStorage.removeItem('dairy_token'); } catch (e) {}
     }
     if (data.activeTenant) {
       applyActiveTenant(data.activeTenant);
     } else if (nextTenant?.id) {
       saveActiveTenantToStorage(nextTenant);
     }
+    clearLegacyLocalAuthStorage();
     try {
-      localStorage.setItem('dairy_user', JSON.stringify(loggedUser));
-      localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+      sessionStorage.setItem('dairy_user', JSON.stringify(loggedUser));
+      sessionStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
       // Reset collection date and time lock upon next login
-      localStorage.removeItem('dairy_milk_collection_date_lock');
-      localStorage.removeItem('dairy_reset_datetime_on_next_login');
+      sessionStorage.removeItem('dairy_milk_collection_date_lock');
+      sessionStorage.removeItem('dairy_reset_datetime_on_next_login');
     } catch (e) {}
 
     // Dispatch reset event so collection date and time resets to current
@@ -496,23 +526,11 @@ function DairyMainApp() {
     try {
       await fetch('/api/auth/logout', { method: 'POST' });
     } catch (_) {}
-    syncFetchAuthContext({
-      user: null,
-      token: '',
-      tenantId: activeTenant?.id || 1
-    });
+    clearAuthSession({ markDateReset: true });
     setCurrentUser(null);
     setAuthToken('');
+    setActiveTenant(DEFAULT_FALLBACK_TENANT);
     setLoginModalOpen(false);
-    try {
-      localStorage.removeItem('dairy_user');
-      localStorage.removeItem('dairy_token');
-      localStorage.removeItem(ACTIVE_TENANT_STORAGE_KEY);
-      localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
-      // Reset collection date lock on logout so next login is fresh
-      localStorage.removeItem('dairy_milk_collection_date_lock');
-      localStorage.setItem('dairy_reset_datetime_on_next_login', 'true');
-    } catch (e) {}
 
     // Dispatch reset event
     window.dispatchEvent(new CustomEvent('dairy:reset_collection_datetime'));
@@ -757,6 +775,7 @@ function DairyMainApp() {
             {activeTab === 'platform' && isOwnerUser(currentUser, activeTenant) && (
               <DeveloperControlPanel
                 authToken={authToken}
+                currentUser={currentUser}
                 onTenantUpdated={handleTenantUpdated}
                 onSwitchTenant={handleSwitchTenant}
               />

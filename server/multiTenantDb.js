@@ -3,6 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { hashPassword, verifyPassword, generateToken } from './auth.js';
+import { PersistentDocumentStore } from './persistentStore.js';
 
 export function normalizeAndValidatePhone(rawPhone) {
   if (rawPhone === undefined || rawPhone === null) return '';
@@ -18,7 +19,26 @@ export function normalizeAndValidatePhone(rawPhone) {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const BUNDLED_DATA_DIR = path.join(__dirname, 'data');
-const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : BUNDLED_DATA_DIR;
+
+function resolveDataDir() {
+  const configured =
+    process.env.DATA_DIR ||
+    process.env.PERSISTENT_DATA_DIR ||
+    process.env.RENDER_DISK_PATH;
+  if (configured && configured.trim()) {
+    return { dir: path.resolve(configured.trim()), isCustomDisk: true };
+  }
+  // Auto-detect common mounted persistent volume path on Linux hosts (e.g. Render Disk)
+  if (process.platform !== 'win32' && fs.existsSync('/var/data')) {
+    try {
+      fs.accessSync('/var/data', fs.constants.W_OK);
+      return { dir: '/var/data/dairy-erp', isCustomDisk: true };
+    } catch (_) {}
+  }
+  return { dir: BUNDLED_DATA_DIR, isCustomDisk: false };
+}
+
+const { dir: DATA_DIR, isCustomDisk: HAS_CUSTOM_PERSISTENT_DISK } = resolveDataDir();
 const TENANTS_DIR = path.join(DATA_DIR, 'tenants');
 const PLATFORM_FILE = path.join(DATA_DIR, 'platform.json');
 
@@ -314,8 +334,69 @@ const DEFAULT_PLANS = [
 
 class MultiTenantDatabase {
   constructor() {
-    this.platform = this.loadPlatform();
+    this.remoteStore = new PersistentDocumentStore();
+    this.storageInitialized = false;
     this.tenantCaches = new Map();
+    this.platform = this.loadPlatform();
+  }
+
+  async initStorage() {
+    if (this.storageInitialized) return this.getStorageStatus();
+    const res = await this.remoteStore.init();
+    if (res.enabled) {
+      const remotePlatform = await this.remoteStore.loadDocument('platform');
+      if (remotePlatform && Array.isArray(remotePlatform.tenants)) {
+        this.platform = remotePlatform;
+        atomicWriteJson(PLATFORM_FILE, remotePlatform);
+        this.tenantCaches.clear();
+
+        const remoteTenants = await this.remoteStore.loadAllTenants();
+        for (const item of remoteTenants) {
+          atomicWriteJson(this.getTenantFilePath(item.tenantId), item.data);
+          this.tenantCaches.set(item.tenantId, item.data);
+        }
+        console.log(
+          `[MultiTenantDB] Hydrated ${remotePlatform.tenants.length} cooperatives and ${remoteTenants.length} tenant stores from PostgreSQL.`
+        );
+      } else {
+        await this.remoteStore.saveDocument('platform', this.platform);
+        for (const t of this.platform.tenants || []) {
+          const tData = this.getTenantData(t.id);
+          await this.remoteStore.saveDocument(`tenant:${t.id}`, tData);
+        }
+        console.log('[MultiTenantDB] Seeded PostgreSQL store with initial platform and tenant data.');
+      }
+    }
+    this.storageInitialized = true;
+    return this.getStorageStatus();
+  }
+
+  async waitForPersistence() {
+    if (this.remoteStore?.enabled) {
+      await this.remoteStore.flush();
+    }
+  }
+
+  getStorageStatus() {
+    const databaseConfigured = Boolean((process.env.DATABASE_URL || '').trim());
+    const remoteConnected = Boolean(this.remoteStore?.enabled);
+    const mode = remoteConnected
+      ? 'postgresql'
+      : HAS_CUSTOM_PERSISTENT_DISK
+        ? 'persistent-disk'
+        : 'ephemeral-local';
+    const durable = remoteConnected || HAS_CUSTOM_PERSISTENT_DISK;
+    return {
+      mode,
+      durable,
+      dataDir: DATA_DIR,
+      databaseConfigured,
+      remoteConnected,
+      remoteError: this.remoteStore?.initError || null,
+      warning: durable
+        ? null
+        : 'Server is writing to local ephemeral disk (server/data). Set DATABASE_URL (PostgreSQL) or mount a Persistent Disk via DATA_DIR so new cooperatives survive Render restarts.'
+    };
   }
 
   loadPlatform() {
@@ -425,6 +506,9 @@ class MultiTenantDatabase {
 
   savePlatform(data = this.platform) {
     atomicWriteJson(PLATFORM_FILE, data);
+    if (this.remoteStore?.enabled) {
+      this.remoteStore.saveDocument('platform', data);
+    }
   }
 
   getTenantFilePath(tenantId) {
@@ -455,6 +539,9 @@ class MultiTenantDatabase {
     const filePath = this.getTenantFilePath(tid);
     atomicWriteJson(filePath, data);
     this.tenantCaches.set(tid, data);
+    if (this.remoteStore?.enabled) {
+      this.remoteStore.saveDocument(`tenant:${tid}`, data);
+    }
   }
 
   round2(num) {
@@ -1461,7 +1548,8 @@ class MultiTenantDatabase {
         uptime: '99.98%',
         activeNodes: 1,
         databaseLatencyMs: 4,
-        memoryUsageMb: Math.round(process.memoryUsage().heapUsed / 1024 / 1024)
+        memoryUsageMb: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
+        storage: this.getStorageStatus()
       },
       recentAuditLogs: (this.platform.auditLogs || []).slice(0, 15)
     };
@@ -1985,6 +2073,9 @@ class MultiTenantDatabase {
     const tenantFile = this.getTenantFilePath(numId);
     if (fs.existsSync(tenantFile)) {
       try { fs.unlinkSync(tenantFile); } catch (e) {}
+    }
+    if (this.remoteStore?.enabled) {
+      this.remoteStore.deleteDocument(`tenant:${numId}`);
     }
 
     this.savePlatform();

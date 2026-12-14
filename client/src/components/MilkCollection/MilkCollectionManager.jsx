@@ -57,12 +57,12 @@ const getCollectionActivityUtms = (c) => Number(
 
 const loadSavedDateLock = () => {
   try {
-    if (localStorage.getItem('dairy_reset_datetime_on_next_login') === 'true') {
-      localStorage.removeItem('dairy_reset_datetime_on_next_login');
-      localStorage.removeItem(DATE_LOCK_STORAGE_KEY);
+    if (sessionStorage.getItem('dairy_reset_datetime_on_next_login') === 'true') {
+      sessionStorage.removeItem('dairy_reset_datetime_on_next_login');
+      sessionStorage.removeItem(DATE_LOCK_STORAGE_KEY);
       return { locked: false, dateTimeLocal: '' };
     }
-    const raw = localStorage.getItem(DATE_LOCK_STORAGE_KEY);
+    const raw = sessionStorage.getItem(DATE_LOCK_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed?.locked && parsed?.dateTimeLocal) {
@@ -177,8 +177,8 @@ export default function MilkCollectionManager({
     const nowShift = new Date().getHours() < 12 ? 0 : 1;
     setShift(nowShift);
     try {
-      localStorage.removeItem(DATE_LOCK_STORAGE_KEY);
-      localStorage.removeItem('dairy_reset_datetime_on_next_login');
+      sessionStorage.removeItem(DATE_LOCK_STORAGE_KEY);
+      sessionStorage.removeItem('dairy_reset_datetime_on_next_login');
     } catch (_) {}
   };
 
@@ -201,9 +201,9 @@ export default function MilkCollectionManager({
   useEffect(() => {
     try {
       if (isDateLocked && dateTimeLocal) {
-        localStorage.setItem(DATE_LOCK_STORAGE_KEY, JSON.stringify({ locked: true, dateTimeLocal }));
+        sessionStorage.setItem(DATE_LOCK_STORAGE_KEY, JSON.stringify({ locked: true, dateTimeLocal }));
       } else {
-        localStorage.removeItem(DATE_LOCK_STORAGE_KEY);
+        sessionStorage.removeItem(DATE_LOCK_STORAGE_KEY);
       }
     } catch (_) {}
   }, [isDateLocked, dateTimeLocal]);
@@ -365,12 +365,17 @@ export default function MilkCollectionManager({
     }
   };
 
+  const resetInlineMeasurements = () => {
+    setQuantity('');
+    setFat('');
+    setSnf('');
+  };
+
   // Farmer lookup by code for inline form (does NOT auto-fill FAT/SNF; only Allocated button fills previous-date FAT & SNF)
   const lookupFarmerInline = (codeStr) => {
     if (!codeStr || !String(codeStr).trim()) {
       if (selectedFarmer && !inlineEditingId) {
-        setFat('');
-        setSnf('');
+        resetInlineMeasurements();
       }
       setSelectedFarmer(null);
       setInlineNotice('');
@@ -381,8 +386,7 @@ export default function MilkCollectionManager({
     const matched = farmers.find(f => String(f.code) === cleanCode || String(f.id) === cleanCode);
     if (matched) {
       if (selectedFarmer && Number(selectedFarmer.id) !== Number(matched.id) && !inlineEditingId) {
-        setFat('');
-        setSnf('');
+        resetInlineMeasurements();
       }
       setSelectedFarmer(matched);
       const dupMsg = checkInlineDuplicateNotice(matched, dateTimeLocal, shift);
@@ -394,8 +398,7 @@ export default function MilkCollectionManager({
       }
     } else {
       if (selectedFarmer && !inlineEditingId) {
-        setFat('');
-        setSnf('');
+        resetInlineMeasurements();
       }
       setSelectedFarmer(null);
       setInlineNotice('');
@@ -405,6 +408,9 @@ export default function MilkCollectionManager({
 
   const handleFarmerCodeChange = (e) => {
     const val = e.target.value;
+    if (val !== farmerCode && !inlineEditingId) {
+      setQuantity('');
+    }
     setFarmerCode(val);
     lookupFarmerInline(val);
   };
@@ -634,10 +640,14 @@ export default function MilkCollectionManager({
   };
 
   const handleModalFarmerCodeChange = (code) => {
+    if (code !== modalFarmerCode && !modalEditingId) {
+      setModalQuantity('');
+    }
     setModalFarmerCode(code);
     const matched = farmers.find(f => String(f.code) === code.trim());
     if (matched) {
       if (String(matched.id) !== String(modalSelectedFarmerId) && !modalEditingId) {
+        setModalQuantity('');
         setModalFat('');
         setModalSnf('');
         setModalNotice('');
@@ -645,6 +655,7 @@ export default function MilkCollectionManager({
       setModalSelectedFarmerId(String(matched.id));
     } else {
       if (modalSelectedFarmerId && !modalEditingId) {
+        setModalQuantity('');
         setModalFat('');
         setModalSnf('');
         setModalNotice('');
@@ -655,6 +666,7 @@ export default function MilkCollectionManager({
 
   const handleModalFarmerSelectChange = (fId) => {
     if (String(fId) !== String(modalSelectedFarmerId) && !modalEditingId) {
+      setModalQuantity('');
       setModalFat('');
       setModalSnf('');
       setModalNotice('');
@@ -868,25 +880,30 @@ export default function MilkCollectionManager({
     });
   }, [collections, farmers, filterShift, filterStartDate, filterEndDate, searchQuery, sortBy, branchFilter, selectedBranch?.id]);
 
+  const isAndroidApk = typeof window !== 'undefined' && Boolean(window.AndroidBridge);
+
   return (
     <div className="space-y-5">
       {/* ----------------------------------------------------
           0. TOP HEADER: Title & Subtitle + Active Branch Bar
           ---------------------------------------------------- */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
-            {lang === 'en' ? 'Milk Collection Management' : 'दूध संकलन व्यवस्थापन'}
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            {lang === 'en'
-              ? 'Daily morning & evening milk collection, FAT/SNF automated testing, slips and payments'
-              : 'दैनिक बिहानी तथा बेलुकी दूध संकलन, फ्याट/एसएनएफ स्वचालित परीक्षण, रसिद तथा हिसाब मिलान'}
-          </p>
+      {!isAndroidApk && (
+        <div data-apk-hide="milk-collection-header" className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-black text-slate-800 dark:text-slate-100 tracking-tight">
+              {lang === 'en' ? 'Milk Collection Management' : 'दूध संकलन व्यवस्थापन'}
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {lang === 'en'
+                ? 'Daily morning & evening milk collection, FAT/SNF automated testing, slips and payments'
+                : 'दैनिक बिहानी तथा बेलुकी दूध संकलन, फ्याट/एसएनएफ स्वचालित परीक्षण, रसिद तथा हिसाब मिलान'}
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Active Collection Branch Indicator Bar */}
+      {/* Active Collection Branch Indicator Bar (shown only when multiple branches exist) */}
+      {isMultiBranchEnabled && branches.length > 1 && (
       <div className="bg-gradient-to-r from-emerald-700 via-teal-700 to-emerald-800 text-white p-3.5 sm:p-4 rounded-2xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-white/15 backdrop-blur-xs rounded-xl shrink-0">
@@ -936,18 +953,17 @@ export default function MilkCollectionManager({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {isMultiBranchEnabled && (
-            <button
-              type="button"
-              onClick={handleOpenSwitchBranch}
-              className="px-3.5 py-2 text-xs font-bold bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl transition shadow-sm flex items-center gap-1.5 cursor-pointer"
-            >
-              <Building className="w-3.5 h-3.5 text-emerald-700" />
-              <span>{lang === 'en' ? 'Switch Branch' : 'शाखा परिवर्तन'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleOpenSwitchBranch}
+            className="px-3.5 py-2 text-xs font-bold bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+          >
+            <Building className="w-3.5 h-3.5 text-emerald-700" />
+            <span>{lang === 'en' ? 'Switch Branch' : 'शाखा परिवर्तन'}</span>
+          </button>
         </div>
       </div>
+      )}
 
       {/* ----------------------------------------------------
           1. TOP CARD: Inline Milk Collection Entry Form + Overview Card (Image 1 Reference)
@@ -970,6 +986,9 @@ export default function MilkCollectionManager({
                     onKeyDown={preventNegativeKey}
                     onChange={(e) => {
                       const val = sanitizeNonNegative(e.target.value);
+                      if (val !== farmerCode && !inlineEditingId) {
+                        setQuantity('');
+                      }
                       setFarmerCode(val);
                       lookupFarmerInline(val);
                     }}
@@ -1031,7 +1050,7 @@ export default function MilkCollectionManager({
                     value={quantity}
                     onKeyDown={preventNegativeKey}
                     onChange={(e) => setQuantity(sanitizeNonNegative(e.target.value))}
-                    placeholder="0"
+                    placeholder=""
                     className="w-full px-3.5 py-2 text-xs border border-slate-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-blue-500 outline-none font-extrabold text-blue-700 dark:text-blue-400 transition"
                     required
                   />
@@ -1862,7 +1881,7 @@ export default function MilkCollectionManager({
                     value={modalQuantity}
                     onKeyDown={preventNegativeKey}
                     onChange={(e) => setModalQuantity(sanitizeNonNegative(e.target.value))}
-                    placeholder="0.0"
+                    placeholder=""
                     className="w-full px-3 py-2 text-xs sm:text-sm border-2 border-emerald-500 dark:border-emerald-500 dark:bg-slate-800 dark:text-white rounded-xl focus:ring-2 focus:ring-emerald-400 outline-none font-black text-slate-800 dark:text-slate-100"
                     required
                     autoFocus

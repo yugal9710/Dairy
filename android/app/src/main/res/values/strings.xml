@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dairy ERP 2.0</string>
+    <string name="app_tagline">Smart Cooperative &amp; Milk Management</string>
+    <string name="connecting_cloud">Connecting to Dairy ERP Cloud…</string>
+    <string name="waking_server">Waking up cloud server, please wait…</string>
+    <string name="offline_title">No Internet Connection</string>
+    <string name="offline_title_ne">इन्टरनेट जडान छैन</string>
+    <string name="offline_message">Dairy ERP 2.0 needs an active internet connection to connect with the live server. Changes will not be saved while offline.</string>
+    <string name="server_error_title">Unable to Reach Dairy ERP Server</string>
+    <string name="server_error_message">The live server may be starting up or temporarily unreachable. Please check your connection and try again.</string>
+    <string name="retry_connection">Retry Connection</string>
+    <string name="open_network_settings">Network Settings</string>
+    <string name="auto_reconnect_hint">Automatically reconnects when internet returns</string>
+    <string name="banner_offline">Offline — Waiting for internet connection</string>
+    <string name="banner_online">Back online — Connected to Dairy ERP Cloud</string>
+    <string name="press_back_again">Press back again to exit Dairy ERP 2.0</string>
+    <string name="print_job_name">Dairy ERP 2.0 Receipt / Report</string>
+    <string name="saved_to_downloads">Saved to Downloads: %1$s</string>
+    <string name="download_failed">Download failed: %1$s</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+    <string name="no_app_for_link">No app available to open this link</string>
+    <string name="confirm_title">Confirm</string>
+    <string name="alert_title">Dairy ERP 2.0</string>
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+</resources>
